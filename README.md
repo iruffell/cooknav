@@ -22,6 +22,7 @@ sensors while the boat is on the hard.
   event/alarm; the History page explores it with time-range presets or drag-to-zoom, a chart panel per
   signal (min/max envelope, shared crosshair), a speed-coloured track map linked to the crosshair,
   summary statistics (distance, max speed, wind, min depth), a day picker, event list and CSV export.
+* **Damping**: speeds and wind are exponentially smoothed in the core (default 4 s, set in Settings, 0 = off) so noisy sensors read steadily.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.
 * **Core**: NMEA 0183 over TCP in; BTW, DTW, XTE, ETA, VMG; AIS CPA/TCPA; track log; routes and

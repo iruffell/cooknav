@@ -129,6 +129,7 @@
       "<div>Depth</div>" + seg("depth", [["m", "m"], ["ft", "ft"], ["fm", "fm"]]) +
       "<div>Distance</div>" + seg("dist", [["nm", "nm"], ["km", "km"], ["mi", "mi"]]) +
       "<div>Temperature</div>" + seg("temp", [["C", "°C"], ["F", "°F"]]) +
+      "<h4>Instruments</h4><div>Speed / wind damping (s, 0 = off)</div>" + num("damping_s", 1) +
       "<h4>Alarms (0 = off)</h4>" +
       "<div>Shallow water (m)</div>" + num("depth_alarm_m", 0.5) +
       "<div>Cross-track error (nm)</div>" + num("xte_alarm_nm", 0.05) +

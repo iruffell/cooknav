@@ -407,7 +407,7 @@ class Core:
     data_dir = os.path.join(HERE, "data")
 
     DEFAULT_SETTINGS = {"arrival_nm": 0.05, "depth_alarm_m": 2.0, "xte_alarm_nm": 0.25,
-                        "ais_cpa_nm": 0.5, "ais_tcpa_min": 20.0}
+                        "ais_cpa_nm": 0.5, "ais_tcpa_min": 20.0, "damping_s": 4.0}
 
     def __init__(self, args):
         os.makedirs(self.data_dir, exist_ok=True)
@@ -850,12 +850,40 @@ class Core:
             self._file["track"].save({"pts": [], "trip_nm": 0.0})
 
     # ---- periodic work
+    SMOOTH_LIN = ("sog", "stw", "aws", "tws")
+    SMOOTH_ANG = ("awa", "twa")
+
+    def damp(self, d):
+        """Instrument damping: time-based exponential smoothing of speeds and wind (angles via sin/cos) so noisy
+        sensors read steadily.  tau = settings.damping_s seconds, 0 turns it off."""
+        tau = float(self.settings.get("damping_s", 0) or 0)
+        now = time.monotonic()
+        st = self.__dict__.setdefault("_sm", {})
+        for k in self.SMOOTH_LIN + self.SMOOTH_ANG:
+            v = d.get(k)
+            if v is None or tau <= 0:
+                st.pop(k, None)
+                continue
+            old = st.get(k)
+            if old is None or now - old[2] > 3.0:               # first value, or the sensor went quiet: restart
+                st[k] = (v, 0.0, now) if k in self.SMOOTH_LIN else (math.sin(math.radians(v)), math.cos(math.radians(v)), now)
+            else:
+                a = 1.0 - math.exp(-(now - old[2]) / tau)
+                if k in self.SMOOTH_LIN:
+                    st[k] = (old[0] + (v - old[0]) * a, 0.0, now)
+                else:
+                    r = math.radians(v)
+                    st[k] = (old[0] + (math.sin(r) - old[0]) * a, old[1] + (math.cos(r) - old[1]) * a, now)
+            o = st[k]
+            d[k] = o[0] if k in self.SMOOTH_LIN else math.degrees(math.atan2(o[0], o[1]))
+
     def derived(self):
         g = self.get
         d = {k: g(k, POS_STALE_S if k in ("lat", "lon", "sog", "cog") else STALE_S) for k in
              ("lat", "lon", "sog", "cog", "hdg_mag", "hdg_true", "stw", "awa", "aws", "twa", "tws",
               "depth", "water_temp", "air_temp", "pressure", "roll", "pitch", "rudder", "var", "sats",
               "hdop", "fix", "utc")}
+        self.damp(d)
         if d["hdg_true"] is None and d["hdg_mag"] is not None and d["var"] is not None:
             d["hdg_true"] = wrap360(d["hdg_mag"] + d["var"])
         if d["hdg_mag"] is None and d["hdg_true"] is not None and d["var"] is not None:
