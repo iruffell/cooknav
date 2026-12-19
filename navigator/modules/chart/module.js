@@ -116,7 +116,7 @@
 
   // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
   const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, xRes: 4, iso: [], isoRes: 1, isoKey: "", isoAt: 0, fh: 0, wTime: "", xTime: "" };
-  const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8, ISO_MINZ = 6;
+  const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8, ISO_MINZ = 3;
   const WIND_COL = kn => kn < 7 ? "#8ec5ff" : kn < 17 ? "#34c97a" : kn < 22 ? "#d6d63a" : kn < 28 ? "#ffb020" : kn < 34 ? "#ff5a4d" : "#e0309a";
   const WX = c => c == null ? ["❔", "—"] : c === 0 ? ["☀️", "Clear"] : c <= 2 ? ["🌤️", "Partly cloudy"] : c === 3 ? ["☁️", "Overcast"] : c <= 48 ? ["🌫️", "Fog"] : c <= 57 ? ["🌦️", "Drizzle"] : c <= 67 ? ["🌧️", "Rain"] : c <= 77 ? ["❄️", "Snow"] : c <= 82 ? ["🌦️", "Showers"] : c <= 86 ? ["🌨️", "Snow showers"] : ["⛈️", "Thunderstorm"];
   const visTxt = m => m == null ? "—" : m >= 18520 ? ">10 nm" : (m / 1852).toFixed(m < 9260 ? 1 : 0) + " nm";
@@ -322,7 +322,7 @@
       const key = bb + "|" + want + "|" + marine.fh;
       if (key !== marine.want) { marine.want = key; marine.wantAt = fast ? now - 1000 : now; if (!fast) { setTimeout(() => Chart.refreshMarine(), 800); return; } }   // wait for the view to settle
       if (now - marine.wantAt < 700 || marine.busy) return;
-      const lat0 = (la0 + la1) / 2, lon0 = (lo0 + lo1) / 2, hLat = Math.max((la1 - la0) / 2, 2), hLon = Math.max((lo1 - lo0) / 2, 3);
+      const lat0 = (la0 + la1) / 2, lon0 = (lo0 + lo1) / 2, hLat = clamp(Math.max((la1 - la0) / 2, 2), 2, 40), hLon = clamp(Math.max((lo1 - lo0) / 2, 3), 3, 60);
       const ibb = [clamp(Math.floor(lon0 - hLon), -180, 180), clamp(Math.floor(lat0 - hLat), -90, 90), clamp(Math.ceil(lon0 + hLon), -180, 180), clamp(Math.ceil(lat0 + hLat), -90, 90)].join(",");   // isobars need a wide area
       const tag = k => k === "isoKey" ? ibb + "|" + marine.fh : (k === "waveKey" || k === "wxKey") ? bb + "|" + marine.fh : bb;
       const need = (f, k, at) => f && !(marine.fail[k] && marine.fail[k][0] === tag(k) && now - marine.fail[k][1] < 60000) && (marine[k] !== tag(k) || now - marine[at] > 300000);
@@ -330,7 +330,7 @@
       if (need(want.includes("t"), "tideKey", "tideAt")) go("/api/tides?bbox=" + bb, "tideKey", "tideAt", d => { marine.tides = d.map(st => Object.assign(st, { ex: st.extremes.map(e => ({ t: Date.parse(e.t), h: e.h, high: e.high })) })); marine.credit = [...new Set(d.map(x => x.credit).filter(Boolean))].join(", "); });
       else if (need(want.includes("c"), "curKey", "curAt")) go("/api/currents?bbox=" + bb, "curKey", "curAt", d => { marine.cur = d; });
       else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb + "&t=" + marine.fh, "wxKey", "wxAt", d => { marine.wx = d.items; marine.xRes = d.res || 4; marine.xTime = d.time; Chart.syncTime(); });
-      else if (need(want.includes("i"), "isoKey", "isoAt")) go("/api/weather?bbox=" + ibb + "&t=" + marine.fh, "isoKey", "isoAt", d => { marine.iso = d.items; marine.isoRes = d.res || 1; if (!opts.wind && !opts.weather) marine.xTime = d.time; Chart.syncTime(); })
+      else if (need(want.includes("i"), "isoKey", "isoAt")) go("/api/pressure?bbox=" + ibb + "&t=" + marine.fh, "isoKey", "isoAt", d => { marine.iso = d.items; marine.isoRes = d.res || 1; if (!opts.wind && !opts.weather) marine.xTime = d.time; Chart.syncTime(); })
       else if (need(want.includes("w"), "waveKey", "waveAt")) go("/api/waves?bbox=" + bb + "&t=" + marine.fh, "waveKey", "waveAt", d => { marine.waves = d.items; marine.wTime = d.time; Chart.syncTime(); });
     },
 
@@ -708,11 +708,28 @@
         for (const st of marine.cur.stations) arrow(st, true);
       }
 
-      // isobars: marching squares over the forecast pressure grid (1/4 degree), H/L at local extremes
+      // isobars: marching squares over the forecast pressure grid (smoothed with a bicubic upsample), H/L at local extremes
       if (opts.isobars && z >= ISO_MINZ && marine.iso.length > 3) {
         const R = marine.isoRes, G4 = new Map(); let i0 = 1e9, i1 = -1e9, j0 = 1e9, j1 = -1e9;
         for (const w of marine.iso) if (w.hpa != null) { const i = Math.round(w.lat * R - 0.5), j = Math.round(w.lon * R - 0.5); G4.set(i + "," + j, w.hpa); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
-        const gv = (i, j) => G4.get(i + "," + j), step = z < 9 ? 4 : z < 10.5 ? 2 : 1, ll = (i, j) => [(i + 0.5) / R, (j + 0.5) / R];
+        const gv = (i, j) => G4.get(i + "," + j), ll = (i, j) => [(i + 0.5) / R, (j + 0.5) / R];
+        const step = z < 5.5 ? 8 : z < 9 ? 4 : z < 10.5 ? 2 : 1, F = R <= 1 ? 4 : R <= 2 ? 2 : 1;   // F = upsample factor
+        const ni = i1 - i0 + 1, nj = j1 - j0 + 1, dense = [];
+        let complete = true;
+        for (let i = i0; i <= i1 && complete; i++) { const row = []; for (let j = j0; j <= j1; j++) { const v = gv(i, j); if (v == null) { complete = false; break; } row.push(v); } dense.push(row); }
+        // grid used for contouring: (ui, uj) -> value, position (lat, lon)
+        let NI = ni, NJ = nj, val = (ui, uj) => dense[ui][uj], pos = (ui, uj) => ll(i0 + ui, j0 + uj);
+        if (complete && F > 1 && ni > 1 && nj > 1) {
+          const cr = (p0, p1, p2, p3, t) => p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0)));
+          const at = (i, j) => dense[clamp(i, 0, ni - 1)][clamp(j, 0, nj - 1)];
+          NI = (ni - 1) * F + 1; NJ = (nj - 1) * F + 1;
+          const up = []; for (let ui = 0; ui < NI; ui++) { const i = Math.floor(ui / F), ti = (ui % F) / F, row = new Float32Array(NJ);
+            for (let uj = 0; uj < NJ; uj++) { const j = Math.floor(uj / F), tj = (uj % F) / F, rr = [];
+              for (let di = -1; di <= 2; di++) rr.push(cr(at(i + di, j - 1), at(i + di, j), at(i + di, j + 1), at(i + di, j + 2), tj));
+              row[uj] = cr(rr[0], rr[1], rr[2], rr[3], ti); }
+            up.push(row); }
+          val = (ui, uj) => up[ui][uj]; pos = (ui, uj) => [(i0 + ui / F + 0.5) / R, (j0 + uj / F + 0.5) / R];
+        }
         const col = day ? "#7a2a9a" : "#d79bff";
         c.save(); c.lineJoin = "round"; c.lineCap = "round"; c.font = "700 11px ui-monospace,Menlo,monospace"; c.textAlign = "center";
         const labels = [];
@@ -720,10 +737,12 @@
         for (let lv = Math.ceil(lo / step) * step; lv <= hi; lv += step) {
           const segs = [];
           const cross = (a, b, va, vb) => { const f = (lv - va) / (vb - va); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
-          for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
-            const v00 = gv(i, j), v01 = gv(i, j + 1), v11 = gv(i + 1, j + 1), v10 = gv(i + 1, j);
+          for (let i = 0; i < NI - 1; i++) for (let j = 0; j < NJ - 1; j++) {
+            if (!complete && (gv(i0 + Math.floor(i / F), j0 + Math.floor(j / F)) == null)) continue;
+            const v00 = val(i, j), v01 = val(i, j + 1), v11 = val(i + 1, j + 1), v10 = val(i + 1, j);
             if (v00 == null || v01 == null || v11 == null || v10 == null) continue;
-            const p00 = ll(i, j), p01 = ll(i, j + 1), p11 = ll(i + 1, j + 1), p10 = ll(i + 1, j);
+            if (Math.max(v00, v01, v11, v10) < lv || Math.min(v00, v01, v11, v10) >= lv) continue;
+            const p00 = pos(i, j), p01 = pos(i, j + 1), p11 = pos(i + 1, j + 1), p10 = pos(i + 1, j);
             const pts = [];   // edge crossings: bottom, right, top, left
             if ((v00 < lv) !== (v01 < lv)) pts.push(cross(p00, p01, v00, v01));
             if ((v01 < lv) !== (v11 < lv)) pts.push(cross(p01, p11, v01, v11));
@@ -738,7 +757,7 @@
           c.lineWidth = strong ? 4.5 : 3.6; c.strokeStyle = halo; c.globalAlpha = 0.55; c.stroke();
           c.lineWidth = strong ? 2.2 : 1.4; c.strokeStyle = col; c.globalAlpha = 0.95; c.stroke();
           let nv = 0;   // label the visible stretches of each line
-          for (let k = 0; k < segs.length; k++) { const a = L(segs[k][0][0], segs[k][0][1]); if (Math.hypot(a[0], a[1]) > Math.hypot(W, H) * 0.42) continue; if (nv++ % 9 === 4) labels.push([a[0], a[1], String(lv)]); }
+          for (let k = 0; k < segs.length; k++) { const a = L(segs[k][0][0], segs[k][0][1]); if (Math.hypot(a[0], a[1]) > Math.hypot(W, H) * 0.42) continue; if (nv++ % 24 === 12) labels.push([a[0], a[1], String(lv)]); }
         }
         c.globalAlpha = 1;
         for (const [x, y, t] of labels) { c.save(); c.translate(x, y); c.rotate(rot); const w2 = c.measureText(t).width + 6; c.fillStyle = day ? "rgba(255,255,255,.88)" : "rgba(8,20,36,.85)"; c.fillRect(-w2 / 2, -8, w2, 15); c.fillStyle = col; c.fillText(t, 0, 3); c.restore(); }

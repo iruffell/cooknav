@@ -171,7 +171,8 @@ class MarineData:
         self.cur_samples = {}     # station id -> (ts, sample)
         self.grid = {}            # (i, j) -> (ts, sample or None)
         self.wgrid = {}           # wave grid, 1/6 degree cells
-        self.xgrid = {4: {}, 2: {}, 1: {}}   # weather grids: 1/4 degree, or 1/2 degree for wide views
+        self.xgrid = {4: {}, 2: {}, 1: {}}
+        self.pgrid = {}           # pressure-only grids for isobars, keyed by cells-per-degree   # weather grids: 1/4 degree, or 1/2 degree for wide views
         self.sem = threading.Semaphore(4)
 
     def _get(self, url, timeout=20):
@@ -311,18 +312,18 @@ class MarineData:
 
     FORECAST_H = 73   # hours of forecast kept per cell (now .. +72 h)
 
-    def _fc_grid(self, url, store, res, fields, bb, ttl):
+    def _fc_grid(self, url, store, res, fields, bb, ttl, cap=200):
         """Hourly Open-Meteo forecast for every 1/res degree cell in bb, cached per cell.  Returns the cell keys."""
         minlon, minlat, maxlon, maxlat = bb
         cells, now = [], time.time()
         for i in range(int(math.floor(minlat * res)), int(math.floor(maxlat * res)) + 1):
             for j in range(int(math.floor(minlon * res)), int(math.floor(maxlon * res)) + 1):
                 cells.append((i, j))
-        if len(cells) > 200:
+        if len(cells) > cap:
             raise ValueError("area too large for the forecast grid; zoom in")
         todo = [c for c in cells if c not in store or now - store[c][0] > ttl]
-        for k in range(0, len(todo), 25):
-            chunk = todo[k:k + 25]
+        for k in range(0, len(todo), 25 if cap <= 200 else 50):
+            chunk = todo[k:k + (25 if cap <= 200 else 50)]
             la = ",".join("%.4f" % ((i + 0.5) / res) for i, _ in chunk)
             lo = ",".join("%.4f" % ((j + 0.5) / res) for _, j in chunk)
             try:
@@ -342,19 +343,20 @@ class MarineData:
         idx = int(round((time.time() - t0) / 3600.0)) + t
         return max(0, min(len(h["time"]) - 1, idx))
 
-    def _fc(self, q, url, store, res, fields, ttl, build):
-        qs = q.split("&t=")
+    def _fc(self, q, url, store, res, fields, ttl, build, cap=200):
+        qs = q.split("&")
         bb = self._bbox(qs[0])
+        kv = dict(x.split("=", 1) for x in qs[1:] if "=" in x)
         if isinstance(res, tuple):   # finest grid that keeps the view within the cell budget
             for res in res:
-                if (int(bb[3] * res) - int(bb[1] * res) + 2) * (int(bb[2] * res) - int(bb[0] * res) + 2) <= 200:
+                if (int(math.floor(bb[3] * res)) - int(math.floor(bb[1] * res)) + 2) * (int(math.floor(bb[2] * res)) - int(math.floor(bb[0] * res)) + 2) <= cap:
                     break
-            store = store[res]
+            store = store.setdefault(res, {})
         try:
-            hrs = max(0, min(self.FORECAST_H - 1, int(qs[1]))) if len(qs) > 1 else 0
+            hrs = max(0, min(self.FORECAST_H - 1, int(kv.get("t", 0))))
         except ValueError:
             hrs = 0
-        cells = self._fc_grid(url, store, res, fields, bb, ttl)
+        cells = self._fc_grid(url, store, res, fields, bb, ttl, cap)
         out, when = [], None
         for c in cells:
             h = store.get(c, (0, None))[1]
@@ -378,6 +380,13 @@ class MarineData:
                     "swtp": g("swell_wave_period"), "ww": g("wind_wave_height")}
         return self._fc(q, self.OM, self.wgrid, 6, "wave_height,wave_direction,wave_period,swell_wave_height,"
                         "swell_wave_direction,swell_wave_period,wind_wave_height", 1800, build)
+
+    def pressure(self, q):
+        """Mean sea level pressure only, on the coarsest grid that covers the view (for isobars)."""
+        def build(c, h, i, res):
+            v = (h.get("pressure_msl") or [None] * (i + 1))[i]
+            return None if v is None else {"lat": (c[0] + 0.5) / res, "lon": (c[1] + 0.5) / res, "hpa": v}
+        return self._fc(q, "https://api.open-meteo.com/v1/forecast", self.pgrid, (1, 0.5, 0.25, 0.125), "pressure_msl", 3600, build, 300)
 
     def weather(self, q):
         """Open-Meteo forecast, 1/4 degree grid: wind (kn), gusts, pressure, temperature, cloud, rain, visibility."""
@@ -1030,9 +1039,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, list(c.hist))
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
-        elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather"):
+        elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather", "/api/pressure"):
             try:
-                fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves, "/api/weather": c.marine.weather}[path]
+                fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves, "/api/weather": c.marine.weather, "/api/pressure": c.marine.pressure}[path]
                 self._send(200, fn(q.get("bbox", "").replace("%2C", ",") + ("&t=" + q["t"] if q.get("t") else "")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
