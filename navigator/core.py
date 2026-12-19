@@ -170,6 +170,7 @@ class MarineData:
         self.cur_samples = {}     # station id -> (ts, sample)
         self.grid = {}            # (i, j) -> (ts, sample or None)
         self.wgrid = {}           # wave grid, 1/6 degree cells
+        self.xgrid = {}           # weather grid, 1/4 degree cells
         self.sem = threading.Semaphore(4)
 
     def _get(self, url, timeout=20):
@@ -337,6 +338,40 @@ class MarineData:
                                        "swdir": cur.get("swell_wave_direction"), "swtp": cur.get("swell_wave_period"),
                                        "ww": cur.get("wind_wave_height")})
         return [self.wgrid[c][1] for c in cells if c in self.wgrid and self.wgrid[c][1]]
+
+
+    def weather(self, q):
+        """Open-Meteo forecast on a 1/4 degree grid: wind (kn), gusts, pressure, temperature, cloud, rain, visibility."""
+        minlon, minlat, maxlon, maxlat = self._bbox(q)
+        cells, now = [], time.time()
+        for i in range(int(math.floor(minlat * 4)), int(math.floor(maxlat * 4)) + 1):
+            for j in range(int(math.floor(minlon * 4)), int(math.floor(maxlon * 4)) + 1):
+                cells.append((i, j))
+        if len(cells) > 200:
+            raise ValueError("area too large for the weather grid; zoom in")
+        todo = [c for c in cells if c not in self.xgrid or now - self.xgrid[c][0] > 900]
+        fields = ("wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,temperature_2m,cloud_cover,"
+                  "precipitation,visibility,weather_code")
+        for k in range(0, len(todo), 40):
+            chunk = todo[k:k + 40]
+            la = ",".join("%.4f" % ((i + 0.5) / 4) for i, _ in chunk)
+            lo = ",".join("%.4f" % ((j + 0.5) / 4) for _, j in chunk)
+            try:
+                d = self._get("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=%s"
+                              "&wind_speed_unit=kn&timezone=UTC" % (la, lo, fields))
+            except (OSError, ValueError):
+                break
+            for c, r in zip(chunk, d if isinstance(d, list) else [d]):
+                cur = r.get("current") or {}
+                if cur.get("wind_speed_10m") is None:
+                    self.xgrid[c] = (now, None)
+                    continue
+                self.xgrid[c] = (now, {"lat": (c[0] + 0.5) / 4, "lon": (c[1] + 0.5) / 4, "kn": cur.get("wind_speed_10m"),
+                                       "dir": cur.get("wind_direction_10m"), "gust": cur.get("wind_gusts_10m"),
+                                       "hpa": cur.get("pressure_msl"), "t": cur.get("temperature_2m"),
+                                       "cloud": cur.get("cloud_cover"), "rain": cur.get("precipitation"),
+                                       "vis": cur.get("visibility"), "code": cur.get("weather_code")})
+        return [self.xgrid[c][1] for c in cells if c in self.xgrid and self.xgrid[c][1]]
 
 
 # --------------------------------------------------------------------------- core
@@ -977,9 +1012,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, list(c.hist))
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
-        elif path in ("/api/tides", "/api/currents", "/api/waves"):
+        elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather"):
             try:
-                fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves}[path]
+                fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves, "/api/weather": c.marine.weather}[path]
                 self._send(200, fn(q.get("bbox", "").replace("%2C", ",")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
