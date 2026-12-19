@@ -1,0 +1,511 @@
+/* Chart module: slippy-map chart plotter on a canvas (rotatable), OpenSeaMap seamarks,
+ * route / waypoints / track / AIS overlays.  Tiles come through the core's caching proxy. */
+(function () {
+  "use strict";
+  const CN = window.CN, $ = CN.$, G = CN.geo, LS = CN.LS, T = 256;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  function px(lat, lon, z) {
+    const s = T * Math.pow(2, z), sl = Math.sin(G.rad(clamp(lat, -85.05, 85.05)));
+    return [(lon + 180) / 360 * s, (0.5 - Math.log((1 + sl) / (1 - sl)) / (4 * Math.PI)) * s];
+  }
+  function unpx(x, y, z) {
+    const s = T * Math.pow(2, z);
+    return [G.deg(Math.atan(Math.sinh(Math.PI * (1 - 2 * y / s)))), x / s * 360 - 180];
+  }
+
+  // ---- persistent module state (survives switching screens)
+  const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
+  view.rot = 0;
+  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true }, LS.get("chart.opts", {}));
+  const tiles = new Map();
+  let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
+
+  const NAVSTAT = ["Under way (engine)", "At anchor", "Not under command", "Restricted manoeuvrability", "Constrained by draught", "Moored", "Aground", "Fishing", "Under way sailing"];
+  function typeName(t, kind) {
+    const K = { cargo: "Cargo ship", tanker: "Tanker", ferry: "Passenger ferry", sail: "Sailing vessel", motor: "Motor / pleasure craft", fish: "Fishing vessel", tug: "Tug" };
+    if (t >= 20 && t < 30) return "Wing in ground"; if (t === 30) return "Fishing"; if (t === 31 || t === 32) return "Towing"; if (t === 33) return "Dredging"; if (t === 34) return "Diving ops";
+    if (t === 35) return "Military"; if (t === 36) return "Sailing"; if (t === 37) return "Pleasure craft"; if (t >= 40 && t < 50) return "High-speed craft"; if (t === 50) return "Pilot vessel";
+    if (t === 51) return "Search & rescue"; if (t === 52) return "Tug"; if (t === 53) return "Port tender"; if (t === 55) return "Law enforcement"; if (t >= 60 && t < 70) return "Passenger";
+    if (t >= 70 && t < 80) return "Cargo"; if (t >= 80 && t < 90) return "Tanker"; if (t >= 90 && t < 100) return "Other"; return K[kind] || "Unknown type";
+  }
+  function advance(lat, lon, sog, cog, min) {   // dead-reckon a position forward
+    const d = (sog || 0) * min / 60, c = G.rad(cog || 0);
+    return [lat + d * Math.cos(c) / 60, lon + d * Math.sin(c) / (60 * Math.cos(G.rad(lat)))];
+  }
+  let selected = null, lastList = 0;
+
+  function getTile(layer, z, x, y, request) {
+    const k = layer + "/" + z + "/" + x + "/" + y;
+    let t = tiles.get(k);
+    if (!t && request) {
+      t = { ok: false, fail: false, img: new Image() };
+      t.img.onload = () => { t.ok = true; Chart.redraw(); };
+      t.img.onerror = () => { t.fail = true; };
+      t.img.src = "/tiles/" + k + ".png";
+      tiles.set(k, t);
+      if (tiles.size > 700) { let n = 0; for (const key of tiles.keys()) { tiles.delete(key); if (++n > 150) break; } }
+    }
+    return t;
+  }
+
+  const Chart = {
+    id: "chart",
+    redraw() { if (Chart._raf || !Chart._mounted) return; Chart._raf = requestAnimationFrame(() => { Chart._raf = 0; Chart.draw(); }); },
+
+    mount(host) {
+      Chart._mounted = true;
+      host.innerHTML = `<div class="ch-root">
+        <canvas class="ch-tiles"></canvas><canvas class="ch-over"></canvas>
+        <div class="ch-bar"></div>
+        <div class="ch-ctl">
+          <button class="btn icon" data-a="zin" title="Zoom in">＋</button>
+          <button class="btn icon" data-a="zout" title="Zoom out">－</button>
+          <button class="btn icon" data-a="mode" title="Orientation">N</button>
+          <button class="btn icon" data-a="follow" title="Centre on boat">⌖</button>
+          <button class="btn icon" data-a="layers" title="Layers">☰</button>
+          <button class="btn icon" data-a="route" title="Route">⚑</button>
+          <button class="btn icon" data-a="ais" title="AIS targets">⛴</button>
+          <button class="btn icon mob" data-a="mob" title="Man overboard">MOB</button>
+        </div>
+        <div class="ch-panel ch-layers" hidden></div>
+        <div class="ch-panel ch-route" hidden></div>
+        <div class="ch-panel ch-ais" hidden></div>
+        <div class="ch-panel ch-tgt" hidden></div>
+        <div class="ch-panel ch-pop" hidden></div>
+        <div class="ch-nopos" hidden>NO POSITION</div>
+        <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
+      </div>`;
+      const q = s => $(s, host);
+      Chart.host = host; Chart.tc = q(".ch-tiles"); Chart.oc = q(".ch-over"); Chart.pop = q(".ch-pop");
+      Chart.aisEl = q(".ch-ais"); Chart.tgtEl = q(".ch-tgt"); Chart.layersEl = q(".ch-layers"); Chart.routeEl = q(".ch-route"); Chart.ctl = q(".ch-ctl"); Chart.nopos = q(".ch-nopos");
+      Chart.tctx = Chart.tc.getContext("2d"); Chart.octx = Chart.oc.getContext("2d");
+      Chart.W = 0;
+
+      // data bar
+      const defs = [
+        ["SOG", s => [CN.fmt.speed(s.d.sog), CN.fmt.speedU()]],
+        ["COG", s => [CN.fmt.ang(s.d.cog), "°T"]],
+        ["Depth", s => [CN.fmt.depth(s.d.depth), CN.fmt.depthU(), "", s.d.depth !== null && s.settings.depth_alarm_m > 0 && s.d.depth < s.settings.depth_alarm_m ? "bad" : ""]],
+        ["AWS", s => [CN.fmt.windSpeed(s.d.aws), CN.fmt.speedU(), s.d.awa === null ? "" : "AWA " + CN.fmt.rel(s.d.awa)]],
+        ["TWD", s => [CN.fmt.ang(s.d.twd), "°T", s.d.tws === null ? "" : "TWS " + CN.fmt.windSpeed(s.d.tws)]],
+        ["BTW", s => [s.nav.btw === undefined ? CN.fmt.dash : CN.fmt.ang(s.nav.btw), "°T", s.nav.wp ? s.nav.wp.name : ""]],
+        ["DTW", s => [s.nav.dtw === undefined ? CN.fmt.dash : CN.fmt.dist(s.nav.dtw), CN.fmt.distU()]],
+        ["XTE", s => s.nav.xte === undefined ? [CN.fmt.dash, "", ""] : [CN.fmt.dist(Math.abs(s.nav.xte)), CN.fmt.distU(), s.nav.xte > 0 ? "◄ steer port" : "steer stbd ►",
+          Math.abs(s.nav.xte) > s.settings.xte_alarm_nm && s.settings.xte_alarm_nm > 0 ? "warn" : ""]],
+        ["TTG", s => [CN.fmt.dur(s.nav.ttg), "", s.nav.eta ? "ETA " + CN.fmt.clock(s.nav.eta) : ""]],
+      ];
+      Chart.bar = defs.map(([label, fn]) => ({ t: CN.tile(label), fn }));
+      Chart.bar.forEach(b => q(".ch-bar").appendChild(b.t.el));
+
+      Chart.ctl.onclick = e => {
+        const b = e.target.closest("button"); if (!b) return;
+        const a = b.dataset.a;
+        if (a === "zin") Chart.zoomBy(1); else if (a === "zout") Chart.zoomBy(-1);
+        else if (a === "mode") { view.mode = { north: "course", course: "head", head: "north" }[view.mode]; Chart.syncCtl(); Chart.redraw(); }
+        else if (a === "follow") { view.follow = true; Chart.syncCtl(); Chart.redraw(); }
+        else if (a === "layers") { Chart.layersEl.hidden = !Chart.layersEl.hidden; Chart.routeEl.hidden = Chart.aisEl.hidden = true; Chart.renderLayers(); }
+        else if (a === "route") { Chart.routeEl.hidden = !Chart.routeEl.hidden; Chart.layersEl.hidden = Chart.aisEl.hidden = true; Chart.renderRoute(); }
+        else if (a === "ais") { Chart.aisEl.hidden = !Chart.aisEl.hidden; Chart.layersEl.hidden = Chart.routeEl.hidden = true; Chart.renderAisList(true); }
+        else if (a === "mob") {
+          if (!b.classList.contains("arm")) { b.classList.add("arm"); b.textContent = "CONFIRM"; setTimeout(() => { b.classList.remove("arm"); b.textContent = "MOB"; }, 3000); }
+          else { b.classList.remove("arm"); b.textContent = "MOB"; CN.post("/api/mob").catch(() => {}); }
+        }
+      };
+      Chart.syncCtl();
+      Chart.bindPointer(Chart.oc);
+      Chart.ro = new ResizeObserver(() => Chart.resize()); Chart.ro.observe(host);
+      Chart.unTheme = CN.onState((s, kind) => { if (kind) Chart.redraw(); });
+      Chart.resize();
+      Chart.loadTrack(); Chart.loadRoute(); Chart.loadWpts();
+      if (selected) Chart.buildTgt();
+    },
+
+    unmount() {
+      Chart._mounted = false;
+      cancelAnimationFrame(Chart._raf); Chart._raf = 0;
+      if (Chart.ro) Chart.ro.disconnect();
+      if (Chart.unTheme) Chart.unTheme();
+      LS.set("chart.view", { lat: view.lat, lon: view.lon, zoom: view.zoom, follow: view.follow, mode: view.mode });
+    },
+
+    syncCtl() {
+      const m = $('[data-a="mode"]', Chart.ctl), f = $('[data-a="follow"]', Chart.ctl);
+      m.textContent = { north: "N", course: "C", head: "H" }[view.mode];
+      m.title = { north: "North up", course: "Course up", head: "Heading up" }[view.mode];
+      f.style.display = view.follow ? "none" : "";
+    },
+
+    resize() {
+      const r = Chart.host.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+      Chart.W = r.width; Chart.H = r.height; Chart.dpr = dpr;
+      for (const c of [Chart.tc, Chart.oc]) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+      Chart.redraw();
+    },
+
+    // ---- data
+    async loadTrack() { try { const t = await CN.get("/api/track"); track = t.pts; Chart.redraw(); } catch (e) { /* ignore */ } },
+    async loadRoute() { try { route = await CN.get("/api/route"); Chart.renderRoute(); Chart.redraw(); } catch (e) { /* ignore */ } },
+    async loadWpts() { try { wpts = await CN.get("/api/waypoints"); Chart.redraw(); } catch (e) { /* ignore */ } },
+
+    update(s) {
+      const d = s.d;
+      for (const b of Chart.bar) { const [v, u, sub, st] = b.fn(s); b.t.set(v, u, sub, st); }
+      if (s.rev.route !== revSeen.route) { revSeen.route = s.rev.route; Chart.loadRoute(); }
+      if (s.rev.wpt !== revSeen.wpt) { revSeen.wpt = s.rev.wpt; Chart.loadWpts(); }
+      if (s.rev.track !== revSeen.track) { revSeen.track = s.rev.track; Chart.loadTrack(); }
+      if (d.lat !== null) {
+        const l = track[track.length - 1];
+        if (!l || G.dist(l, [d.lat, d.lon]) > 0.005) { track.push([d.lat, d.lon]); if (track.length > 20000) track.splice(0, 2000); }
+      }
+      if (s.nav.idx !== Chart._act || s.nav.active !== Chart._navOn) { Chart._act = s.nav.idx; Chart._navOn = s.nav.active; Chart.renderRoute(); }
+      Chart.nopos.hidden = d.lat !== null || view.lat === null;
+      Chart.refreshAis(s);
+      const at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · ");
+      if (at !== Chart._attr) { Chart._attr = at; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
+      Chart.redraw();
+    },
+
+    // ---- view maths
+    anchor() { return [Chart.W / 2, Chart.H / 2 + ((view.follow && view.mode !== "north") ? Chart.H * 0.15 : 0)]; },
+    toLocal(sx, sy) {   // screen -> pixel offset from view centre (at current zoom)
+      const [ax, ay] = Chart.anchor(), r = G.rad(view.rot), c = Math.cos(r), s = Math.sin(r), x = sx - ax, y = sy - ay;
+      return [x * c - y * s, x * s + y * c];
+    },
+    toScreen(lat, lon) {
+      const C = px(view.lat, view.lon, view.zoom), p = px(lat, lon, view.zoom), [ax, ay] = Chart.anchor();
+      const dx = p[0] - C[0], dy = p[1] - C[1], r = G.rad(view.rot), c = Math.cos(r), s = Math.sin(r);
+      return [ax + dx * c + dy * s, ay - dx * s + dy * c];
+    },
+    screenToLatLon(sx, sy) {
+      const C = px(view.lat, view.lon, view.zoom), L = Chart.toLocal(sx, sy);
+      return unpx(C[0] + L[0], C[1] + L[1], view.zoom);
+    },
+    setZoom(z) { view.zoom = clamp(z, 3, 19); },
+    zoomBy(dz) { Chart.zoomAt(Chart.W / 2, Chart.H / 2, Math.round(view.zoom) + dz, true); },
+    zoomAt(sx, sy, nz, center) {
+      nz = clamp(nz, 3, 19);
+      if (view.follow || center) { view.zoom = nz; Chart.redraw(); return; }
+      const ll = Chart.screenToLatLon(sx, sy), L = Chart.toLocal(sx, sy);
+      view.zoom = nz;
+      const P = px(ll[0], ll[1], nz), c = unpx(P[0] - L[0], P[1] - L[1], nz);
+      view.lat = c[0]; view.lon = c[1]; Chart.redraw();
+    },
+
+    // ---- interaction
+    bindPointer(cv) {
+      const ptrs = new Map(); let moved = false, t0 = 0, pinch = 0, startZoom = 0, start = [0, 0];
+      cv.onpointerdown = e => {
+        cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+        if (ptrs.size === 1) { moved = false; t0 = Date.now(); start = [e.offsetX, e.offsetY]; Chart.closePop(); }
+        if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); startZoom = view.zoom; moved = true; }
+      };
+      cv.onpointermove = e => {
+        if (!ptrs.has(e.pointerId)) return;
+        const prev = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+        if (ptrs.size === 2) {
+          const [a, b] = [...ptrs.values()], dd = Math.hypot(a[0] - b[0], a[1] - b[1]);
+          Chart.zoomAt((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, startZoom + Math.log2(dd / pinch)); return;
+        }
+        const dx = e.offsetX - prev[0], dy = e.offsetY - prev[1];
+        if (!moved) { if (Math.hypot(e.offsetX - start[0], e.offsetY - start[1]) < 6) return; moved = true; }
+        view.follow = false; Chart.syncCtl();
+        const L = Chart.toLocal(Chart.anchor()[0] - dx, Chart.anchor()[1] - dy), C = px(view.lat, view.lon, view.zoom);
+        const c = unpx(C[0] + L[0], C[1] + L[1], view.zoom); view.lat = c[0]; view.lon = c[1];
+        Chart.redraw();
+      };
+      const up = e => {
+        const was = ptrs.has(e.pointerId); ptrs.delete(e.pointerId);
+        if (was && ptrs.size === 0 && !moved && Date.now() - t0 < 700) Chart.tap(e.offsetX, e.offsetY);
+        if (ptrs.size === 0) moved = false;
+      };
+      cv.onpointerup = up; cv.onpointercancel = up;
+      cv.onwheel = e => { e.preventDefault(); Chart.zoomAt(e.offsetX, e.offsetY, view.zoom - e.deltaY * 0.0025); };
+    },
+
+    hit(sx, sy) {
+      const S = CN.state, near = (lat, lon) => { const p = Chart.toScreen(lat, lon); return Math.hypot(p[0] - sx, p[1] - sy) < 18; };
+      if (S && opts.ais) for (const t of S.ais) if (t.lat !== null && near(t.lat, t.lon)) return { type: "ais", t };
+      if (opts.route) for (const p of route.points) if (near(p.lat, p.lon)) return { type: "rpt", p };
+      for (const w of wpts) if (near(w.lat, w.lon)) return { type: "wpt", p: w };
+      return null;
+    },
+
+    tap(sx, sy) {
+      const h = Chart.hit(sx, sy), S = CN.state, d = S ? S.d : {};
+      const me = d.lat !== null && d.lat !== undefined ? [d.lat, d.lon] : null;
+      let ll = Chart.screenToLatLon(sx, sy), title = "Position", extra = "", acts = [];
+      const rb = (p) => me ? `<div>BRG <b>${CN.fmt.ang(G.brg(me, p))}°T</b> · DST <b>${CN.fmt.dist(G.dist(me, p))} ${CN.fmt.distU()}</b></div>` : "";
+      if (h && h.type === "ais") { Chart.select(h.t.mmsi); return; }
+      if (h) {
+        ll = [h.p.lat, h.p.lon]; title = esc(h.p.name) + (h.type === "wpt" ? (h.p.mob ? " (MOB)" : " (waypoint)") : " (route)");
+        extra = rb(ll);
+        acts.push(["Go to", () => CN.post("/api/route/goto", { lat: h.p.lat, lon: h.p.lon, name: h.p.name })]);
+        if (h.type === "rpt") acts.push(["Remove", () => CN.post("/api/route/remove", { id: h.p.id })]);
+        else { acts.push(["Add to route", () => CN.post("/api/route/add", h.p)]); acts.push(["Delete", () => CN.post("/api/waypoints/delete", { id: h.p.id })]); }
+      } else {
+        extra = rb(ll);
+        acts = [["Go to", () => CN.post("/api/route/goto", { lat: ll[0], lon: ll[1], name: "GOTO" })],
+          ["Add to route", () => CN.post("/api/route/add", { lat: ll[0], lon: ll[1] })],
+          ["Save waypoint", () => { const n = prompt("Waypoint name", "WPT"); if (n !== null) return CN.post("/api/waypoints", { lat: ll[0], lon: ll[1], name: n || "WPT" }); }]];
+      }
+      const pop = Chart.pop;
+      pop.innerHTML = `<h5>${title}</h5><div class="kv"><div>${CN.fmt.lat(ll[0])}  ${CN.fmt.lon(ll[1])}</div>${extra}</div><div class="acts"></div>`;
+      const box = $(".acts", pop);
+      for (const [label, fn] of acts) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = label; b.onclick = async () => { Chart.closePop(); try { await fn(); } catch (e) { /* toast shown */ } }; box.appendChild(b); }
+      const x = $(".acts", pop).appendChild(document.createElement("button")); x.className = "btn sm"; x.textContent = "✕"; x.onclick = Chart.closePop;
+      pop.hidden = false;
+      pop.style.left = clamp(sx + 14, 6, Chart.W - 262) + "px"; pop.style.top = clamp(sy - 20, 70, Math.max(70, Chart.H - pop.offsetHeight - 8)) + "px";
+      Chart._popLL = ll; Chart.redraw();
+    },
+    closePop() { Chart.pop.hidden = true; Chart._popLL = null; Chart.redraw(); },
+
+    // ---- AIS selection, details panel, target list
+    select(mmsi, centre) {
+      selected = mmsi; Chart.closePop();
+      const t = CN.state && CN.state.ais.find(x => x.mmsi === mmsi);
+      if (centre && t) { view.follow = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); }
+      Chart.buildTgt(); Chart.renderAisList(true); Chart.redraw();
+    },
+    deselect() { selected = null; Chart.tgtEl.hidden = true; Chart.renderAisList(true); Chart.redraw(); },
+
+    buildTgt() {
+      const el = Chart.tgtEl; if (!el) return;
+      if (selected === null) { el.hidden = true; return; }
+      const rows = [["Status", "status"], ["Speed / course", "motion"], ["Heading", "hdg"], ["Size", "size"], ["Range / bearing", "rb"], ["CPA", "cpa"], ["TCPA", "tcpa"],
+        ["Passes", "pass"], ["Destination", "dest"], ["Dest. ETA", "eta"], ["MMSI / flag", "mmsi"], ["Call sign / IMO", "ids"], ["Last report", "age"], ["Source", "source"]];
+      el.innerHTML = `<div class="tg-h"><div><div class="tg-name"></div><div class="tg-sub"></div></div><button class="btn sm" data-x="close">✕</button></div>` +
+        `<div class="tg-grid">${rows.map(([l, k]) => `<span>${l}</span><b data-f="${k}">–</b>`).join("")}</div>` +
+        `<div class="acts"><button class="btn sm" data-x="centre">Centre</button><button class="btn sm" data-x="goto">Go to</button></div>`;
+      el.onclick = e => {
+        const b = e.target.closest("button"); if (!b) return;
+        const t = CN.state && CN.state.ais.find(x => x.mmsi === selected);
+        if (b.dataset.x === "close") Chart.deselect();
+        else if (t && b.dataset.x === "centre") { view.follow = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); Chart.redraw(); }
+        else if (t && b.dataset.x === "goto") CN.post("/api/route/goto", { lat: t.lat, lon: t.lon, name: t.name || "AIS" });
+      };
+      el.hidden = false; Chart._tgtKey = ""; if (CN.state) Chart.fillTgt(CN.state);
+    },
+
+    fillTgt(s) {
+      const el = Chart.tgtEl, t = s.ais.find(x => x.mmsi === selected);
+      if (!t) { Chart.deselect(); CN.toast("AIS target lost", "warn"); return; }
+      const f = k => $(`[data-f="${k}"]`, el), set = (k, v) => { const n = f(k); if (n.textContent !== v) n.textContent = v; };
+      const D = CN.fmt, du = D.distU(), su = D.speedU(), nm = v => v === null || v === undefined ? D.dash : D.dist(v) + " " + du;
+      $(".tg-name", el).textContent = t.name || ("MMSI " + t.mmsi);
+      $(".tg-sub", el).textContent = typeName(t.type, t.kind) + (t.cls ? " · class " + t.cls : "") + (t.real ? "" : " · simulated");
+      el.style.borderColor = t.level === 2 ? "var(--bad)" : t.level === 1 ? "var(--warn)" : "var(--line)";
+      set("status", t.navstatus === null || t.navstatus === undefined ? D.dash : (NAVSTAT[t.navstatus] || "Status " + t.navstatus));
+      set("motion", D.speed(t.sog) + " " + su + "  /  " + D.ang(t.cog) + "°T");
+      set("hdg", t.hdg === null || t.hdg >= 360 ? D.dash : D.ang(t.hdg) + "°T");
+      set("size", t.len ? t.len + " × " + (t.beam || "?") + " m" + (t.draught ? "  ·  draught " + t.draught + " m" : "") : D.dash);
+      set("rb", nm(t.range) + "  /  " + D.ang(t.brg) + "°T");
+      set("cpa", nm(t.cpa));
+      set("tcpa", t.tcpa === null ? "diverging / n.a." : t.tcpa.toFixed(1) + " min");
+      set("pass", t.pass || D.dash);
+      let dest = D.dash, eta = D.dash;
+      if (t.destination) dest = t.destination;
+      if (t.dest_pos) {
+        const dd = G.dist([t.lat, t.lon], t.dest_pos);
+        if (!t.destination) dest = "→ " + D.lat(t.dest_pos[0]) + " " + D.lon(t.dest_pos[1]);
+        dest += "  (" + nm(dd) + ")";
+        if ((t.sog || 0) > 0.5) eta = D.dur(dd / t.sog * 3600) + " h:m  (" + D.clock(s.t + dd / t.sog * 3600) + ")";
+      }
+      if (eta === D.dash && t.eta_text) eta = "reported " + t.eta_text;
+      set("dest", dest); set("eta", eta); set("mmsi", t.mmsi + (t.flag ? "  /  " + t.flag : ""));
+      set("source", t.real ? (t.source ? String(t.source).replace(/^station:.*/, "Open Waters station") : "AIS") : "simulator");
+      set("ids", (t.callsign || D.dash) + "  /  " + (t.imo || D.dash)); set("age", t.age >= 120 ? Math.round(t.age / 60) + " min ago" : t.age.toFixed(0) + " s ago");
+    },
+
+    refreshAis(s) {
+      if (selected !== null) Chart.fillTgt(s);
+      if (!Chart.aisEl.hidden && Date.now() - lastList > 1000) Chart.renderAisList();
+    },
+
+    renderAisList(force) {
+      const el = Chart.aisEl, S = CN.state; if (!el || el.hidden) return;
+      lastList = Date.now();
+      const list = (S ? S.ais : []).slice().sort((a, b) => (b.level - a.level) || ((a.cpa === null ? 99 : a.cpa) - (b.cpa === null ? 99 : b.cpa)) || ((a.range || 99) - (b.range || 99)));
+      const col = l => l === 2 ? "var(--bad)" : l === 1 ? "var(--warn)" : "var(--acc)";
+      const html = `<div class="rh"><b>AIS targets (${list.length})</b><span style="color:var(--dim);font:12px var(--mono)">sorted by CPA</span></div><div class="rl">` +
+        (list.map(t => `<div class="row ais ${t.mmsi === selected ? "act" : ""}" data-m="${t.mmsi}"><span style="color:${col(t.level)}">▲</span><div>${esc(t.name || t.mmsi)}<small>${CN.fmt.dist(t.range)} ${CN.fmt.distU()} · ${CN.fmt.speed(t.sog)} ${CN.fmt.speedU()}</small></div>` +
+          `<small style="text-align:right">CPA ${t.cpa === null ? "---" : CN.fmt.dist(t.cpa)}<br>${t.tcpa === null ? "" : t.tcpa.toFixed(0) + " min"}</small></div>`).join("") || '<div class="empty">No AIS targets in range.</div>') + "</div>";
+      if (html !== Chart._aisHtml || force) { el.innerHTML = html; Chart._aisHtml = html; }
+      el.onclick = e => { const r = e.target.closest("[data-m]"); if (r) Chart.select(+r.dataset.m, true); };
+    },
+
+    renderLayers() {
+      const el = Chart.layersEl; if (el.hidden) return;
+      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"]];
+      el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
+      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.redraw(); };
+    },
+
+    renderRoute() {
+      const el = Chart.routeEl, S = CN.state; if (!el || el.hidden) return;
+      const pts = route.points, act = S ? S.nav.idx : route.active;
+      let total = 0, rows = "";
+      pts.forEach((p, i) => {
+        const prev = i ? pts[i - 1] : (S && S.d.lat !== null ? { lat: S.d.lat, lon: S.d.lon } : null);
+        const leg = prev ? G.dist([prev.lat, prev.lon], [p.lat, p.lon]) : null; if (leg !== null && i >= act) total += leg;
+        rows += `<div class="row ${i === act ? "act" : ""}"><span>${i + 1}</span><div>${esc(p.name)}<small>${leg === null ? "" : CN.fmt.ang(G.brg([prev.lat, prev.lon], [p.lat, p.lon])) + "°T  " + CN.fmt.dist(leg) + " " + CN.fmt.distU()}</small></div>` +
+          `<button class="btn sm" data-act="${i}" title="Make active">▶</button><button class="btn sm" data-del="${p.id}" title="Remove">✕</button></div>`;
+      });
+      el.innerHTML = `<div class="rh"><b>Route</b><span style="color:var(--dim);font:12px var(--mono)">${pts.length ? "remaining " + CN.fmt.dist(total) + " " + CN.fmt.distU() : ""}</span><button class="btn sm" data-clear="1">Clear</button></div>` +
+        `<div class="rl">${rows || '<div class="empty">No route. Tap the chart and choose “Add to route” or “Go to”.</div>'}</div>`;
+      el.onclick = e => {
+        const b = e.target.closest("button"); if (!b) return;
+        if (b.dataset.act) CN.post("/api/route/active", { index: +b.dataset.act });
+        else if (b.dataset.del) CN.post("/api/route/remove", { id: b.dataset.del });
+        else if (b.dataset.clear) CN.post("/api/route/clear");
+      };
+    },
+
+    // ---- rendering
+    draw() {
+      if (!Chart.W) return;
+      const S = CN.state, d = S ? S.d : {}, me = d.lat != null ? [d.lat, d.lon] : null;
+      if (view.follow && me) { view.lat = me[0]; view.lon = me[1]; }
+      let target = 0;
+      if (view.mode === "course") { if (d.cog != null && (d.sog || 0) > 0.8) lastCourse = d.cog; target = lastCourse != null ? lastCourse : (d.hdg_true || 0); }
+      else if (view.mode === "head") target = d.hdg_true != null ? d.hdg_true : (d.cog || 0);
+      const diff = G.wrap180(target - view.rot);
+      if (Math.abs(diff) < 0.05) view.rot = target; else { view.rot = G.wrap360(view.rot + diff * 0.3); Chart.redraw(); }
+      Chart.drawTiles();
+      Chart.drawOverlay(S, d, me);
+    },
+
+    drawTiles() {
+      const c = Chart.tctx, W = Chart.W, H = Chart.H, [ax, ay] = Chart.anchor();
+      c.setTransform(Chart.dpr, 0, 0, Chart.dpr, 0, 0); c.clearRect(0, 0, W, H);
+      const zt = Math.min(Math.floor(view.zoom + 1e-9), 18), sc = Math.pow(2, view.zoom - zt), size = T * sc, n = Math.pow(2, zt);
+      const C = px(view.lat, view.lon, view.zoom);
+      let minx = 1e12, miny = 1e12, maxx = -1e12, maxy = -1e12;
+      for (const [sx, sy] of [[0, 0], [W, 0], [0, H], [W, H]]) { const L = Chart.toLocal(sx, sy); minx = Math.min(minx, C[0] + L[0]); maxx = Math.max(maxx, C[0] + L[0]); miny = Math.min(miny, C[1] + L[1]); maxy = Math.max(maxy, C[1] + L[1]); }
+      const x0 = Math.floor(minx / size), x1 = Math.floor(maxx / size), y0 = Math.max(0, Math.floor(miny / size)), y1 = Math.min(n - 1, Math.floor(maxy / size));
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 150) return;
+      c.save(); c.translate(ax, ay); c.rotate(-G.rad(view.rot));
+      const layers = []; if (opts.osm) layers.push("osm"); if (opts.seamark) layers.push("seamark");
+      for (const layer of layers) {
+        for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+          const ix = ((tx % n) + n) % n, dx = tx * size - C[0], dy = ty * size - C[1], t = getTile(layer, zt, ix, ty, true);
+          if (t.ok) { c.drawImage(t.img, dx, dy, size + 0.6, size + 0.6); continue; }
+          if (t.fail) continue;
+          for (let k = 1; k <= 3 && zt - k >= 0; k++) {   // show a coarser tile until the real one arrives
+            const p = getTile(layer, zt - k, ix >> k, ty >> k, false);
+            if (p && p.ok) { const f = T >> k, sxp = (ix % (1 << k)) * f, syp = (ty % (1 << k)) * f; c.drawImage(p.img, sxp, syp, f, f, dx, dy, size + 0.6, size + 0.6); break; }
+          }
+        }
+      }
+      c.restore();
+    },
+
+    drawOverlay(S, d, me) {
+      const c = Chart.octx, W = Chart.W, H = Chart.H, [ax, ay] = Chart.anchor(), z = view.zoom, rot = G.rad(view.rot);
+      c.setTransform(Chart.dpr, 0, 0, Chart.dpr, 0, 0); c.clearRect(0, 0, W, H);
+      const day = CN.theme === "day", fg = day ? "#10202e" : "#ffffff", halo = day ? "rgba(255,255,255,.9)" : "rgba(0,0,0,.85)";
+      const C = px(view.lat, view.lon, z), L = (lat, lon) => { const p = px(lat, lon, z); return [p[0] - C[0], p[1] - C[1]]; };
+      const mpp = 40075016.686 * Math.cos(G.rad(view.lat)) / (T * Math.pow(2, z)), nmPx = 1852 / mpp;   // metres/px, px per nm
+      const css = getComputedStyle(document.body), mag = css.getPropertyValue("--magenta").trim() || "#f0f", acc = css.getPropertyValue("--acc").trim() || "#0af";
+      const label = (txt, x, y, color) => { c.save(); c.translate(x, y); c.rotate(rot); c.font = "600 12px -apple-system, Segoe UI, sans-serif"; c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(txt, 10, 4); c.fillStyle = color || fg; c.fillText(txt, 10, 4); c.restore(); };
+      c.save(); c.translate(ax, ay); c.rotate(-rot);
+
+      // track
+      if (opts.track && track.length > 1) {
+        c.beginPath(); c.lineWidth = 2; c.strokeStyle = day ? "rgba(0,60,200,.75)" : "rgba(60,180,255,.85)"; c.lineJoin = "round";
+        let started = false;
+        for (let i = 0; i < track.length; i++) { const p = L(track[i][0], track[i][1]); if (Math.abs(p[0]) > W * 2 || Math.abs(p[1]) > H * 2) { started = false; continue; } if (!started) { c.moveTo(p[0], p[1]); started = true; } else c.lineTo(p[0], p[1]); }
+        c.stroke();
+      }
+
+      // route + waypoints
+      const nav = S ? S.nav : {}, act = nav.active ? nav.idx : -1;
+      if (opts.route && route.points.length) {
+        const pts = route.points;
+        for (let i = 0; i < pts.length - 1; i++) {   // legs between route points
+          const a = L(pts[i].lat, pts[i].lon), b = L(pts[i + 1].lat, pts[i + 1].lon);
+          c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = i + 1 === act ? 4 : 2.5; c.strokeStyle = mag; c.globalAlpha = i + 1 < act ? 0.35 : i + 1 === act ? 0.9 : 0.65; c.stroke(); c.globalAlpha = 1;
+        }
+        if (act === 0 && nav.from) { const a = L(nav.from.lat, nav.from.lon), b = L(pts[0].lat, pts[0].lon); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = 4; c.strokeStyle = mag; c.globalAlpha = 0.9; c.stroke(); c.globalAlpha = 1; }
+        if (me && act >= 0) { const a = L(me[0], me[1]), b = L(pts[act].lat, pts[act].lon); c.beginPath(); c.setLineDash([8, 6]); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = 1.5; c.strokeStyle = mag; c.stroke(); c.setLineDash([]); }
+        pts.forEach((p, i) => {
+          const q = L(p.lat, p.lon); c.beginPath(); c.arc(q[0], q[1], i === act ? 9 : 7, 0, 7); c.fillStyle = i === act ? mag : halo; c.fill(); c.lineWidth = 2.5; c.strokeStyle = mag; c.stroke();
+          if (z >= 8) label(p.name, q[0], q[1], mag);
+        });
+      }
+      if (opts.route) for (const w of wpts) {
+        const q = L(w.lat, w.lon); c.save(); c.translate(q[0], q[1]); c.rotate(Math.PI / 4);
+        c.fillStyle = w.mob ? "#ff2a2a" : "#ffb020"; c.strokeStyle = "#000"; c.lineWidth = 1.5; c.fillRect(-6, -6, 12, 12); c.strokeRect(-6, -6, 12, 12); c.restore();
+        if (z >= 9 || w.mob) label(w.name, q[0], q[1], w.mob ? "#ff4040" : fg);
+      }
+
+      // AIS
+      if (S && opts.ais) for (const t of S.ais) {
+        if (t.lat === null) continue;
+        const q = L(t.lat, t.lon), col = t.level === 2 ? "#ff3030" : t.level === 1 ? "#ffa020" : (day ? "#2a5a8a" : "#7fc4ff"), moving = (t.sog || 0) > 0.3;
+        const ang = G.rad(t.hdg != null && t.hdg < 360 ? t.hdg : (t.cog || 0));
+        if (moving && t.cog != null) { const len = t.sog * 0.1 * nmPx, cg = G.rad(t.cog); c.beginPath(); c.moveTo(q[0], q[1]); c.lineTo(q[0] + Math.sin(cg) * len, q[1] - Math.cos(cg) * len); c.lineWidth = 1.5; c.strokeStyle = col; c.stroke(); }
+        c.save(); c.translate(q[0], q[1]); c.beginPath();
+        if (moving) { c.rotate(ang); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(-6, 7); c.closePath(); } else c.arc(0, 0, 6, 0, 7);
+        c.fillStyle = col; c.globalAlpha = 0.85; c.fill(); c.globalAlpha = 1; c.lineWidth = 1.5; c.strokeStyle = "#000"; c.stroke(); c.restore();
+        if ((moving ? z >= 11 : z >= 14) || t.level || t.mmsi === selected) label(t.name || String(t.mmsi), q[0], q[1], col);
+      }
+
+      // selected AIS target: highlight ring and closest-point-of-approach line
+      if (S && selected !== null) {
+        const t = S.ais.find(x => x.mmsi === selected);
+        if (t && t.lat !== null) {
+          const q = L(t.lat, t.lon); c.beginPath(); c.setLineDash([5, 4]); c.arc(q[0], q[1], 17, 0, 7); c.lineWidth = 2.5; c.strokeStyle = acc; c.stroke(); c.setLineDash([]);
+          if (t.tcpa !== null && me && d.sog != null && d.cog != null) {
+            const mp = advance(me[0], me[1], d.sog, d.cog, t.tcpa), tp = advance(t.lat, t.lon, t.sog, t.cog, t.tcpa), a = L(mp[0], mp[1]), b = L(tp[0], tp[1]);
+            const col = t.level === 2 ? "#ff3030" : t.level === 1 ? "#ffa020" : acc;
+            c.beginPath(); c.moveTo(q[0], q[1]); c.lineTo(b[0], b[1]); c.moveTo(L(me[0], me[1])[0], L(me[0], me[1])[1]); c.lineTo(a[0], a[1]);
+            c.lineWidth = 1.5; c.strokeStyle = col; c.setLineDash([3, 5]); c.stroke(); c.setLineDash([]);
+            c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = 2.5; c.strokeStyle = col; c.stroke();
+            for (const p of [a, b]) { c.beginPath(); c.arc(p[0], p[1], 4, 0, 7); c.fillStyle = col; c.fill(); }
+            label("CPA " + CN.fmt.dist(t.cpa) + " " + CN.fmt.distU() + " / " + t.tcpa.toFixed(0) + " min", (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, col);
+          }
+          if (t.dest_pos && (t.sog || 0) > 0.5) { const e = L(t.dest_pos[0], t.dest_pos[1]); c.beginPath(); c.setLineDash([2, 6]); c.moveTo(q[0], q[1]); c.lineTo(e[0], e[1]); c.lineWidth = 1.5; c.strokeStyle = acc; c.stroke(); c.setLineDash([]); c.beginPath(); c.arc(e[0], e[1], 5, 0, 7); c.stroke(); }
+        }
+      }
+
+      // popup marker
+      if (Chart._popLL) { const q = L(Chart._popLL[0], Chart._popLL[1]); c.beginPath(); c.arc(q[0], q[1], 14, 0, 7); c.lineWidth = 2; c.strokeStyle = acc; c.stroke(); }
+
+      // own boat: COG vector, heading line, hull
+      if (me) {
+        const q = L(me[0], me[1]);
+        if (d.sog != null && d.cog != null && d.sog > 0.3) {
+          const len = d.sog * 0.1 * nmPx, cg = G.rad(d.cog);
+          c.beginPath(); c.setLineDash([10, 6]); c.moveTo(q[0], q[1]); c.lineTo(q[0] + Math.sin(cg) * len, q[1] - Math.cos(cg) * len);
+          c.lineWidth = 2.5; c.strokeStyle = acc; c.stroke(); c.setLineDash([]);
+        }
+        const hd = d.hdg_true != null ? d.hdg_true : d.cog;
+        if (hd != null) {
+          c.save(); c.translate(q[0], q[1]); c.rotate(G.rad(hd));
+          c.beginPath(); c.moveTo(0, -18); c.lineTo(0, -70); c.lineWidth = 1.5; c.strokeStyle = fg; c.stroke();
+          c.beginPath(); c.moveTo(0, -18); c.lineTo(8, -4); c.lineTo(7, 14); c.lineTo(-7, 14); c.lineTo(-8, -4); c.closePath();
+          c.fillStyle = acc; c.globalAlpha = 0.9; c.fill(); c.globalAlpha = 1; c.lineWidth = 2; c.strokeStyle = fg; c.stroke(); c.restore();
+        } else { c.beginPath(); c.arc(q[0], q[1], 8, 0, 7); c.fillStyle = acc; c.fill(); }
+      }
+      c.restore();
+
+      // HUD in screen space: scale bar, compass, own position
+      const f = { nm: 1, km: 1.852, mi: 1.15078 }[CN.units.dist], uName = CN.fmt.distU(), pxPerUnit = nmPx / f;
+      let len = 1; const steps = [1, 2, 5];
+      for (let e = -3; e < 4; e++) for (const s of steps) { const v = s * Math.pow(10, e); if (v * pxPerUnit <= 140) len = v; }
+      const bx = 14, by = H - 34, bw = len * pxPerUnit;
+      c.lineWidth = 4; c.strokeStyle = halo; c.beginPath(); c.moveTo(bx, by); c.lineTo(bx + bw, by); c.moveTo(bx, by - 6); c.lineTo(bx, by + 6); c.moveTo(bx + bw, by - 6); c.lineTo(bx + bw, by + 6); c.stroke();
+      c.lineWidth = 1.8; c.strokeStyle = fg; c.stroke();
+      c.font = "600 12px -apple-system, Segoe UI, sans-serif"; c.lineWidth = 3.5; c.strokeStyle = halo;
+      const lt = (len < 1 ? len.toFixed(len < 0.1 ? 2 : 1) : len) + " " + uName; c.strokeText(lt, bx, by - 10); c.fillStyle = fg; c.fillText(lt, bx, by - 10);
+      if (me) { const pt = CN.fmt.lat(me[0]) + "  " + CN.fmt.lon(me[1]); c.strokeText(pt, bx, by + 20); c.fillText(pt, bx, by + 20); }
+      c.save(); c.translate(38, 108); c.rotate(-rot); c.beginPath(); c.arc(0, 0, 20, 0, 7); c.fillStyle = "rgba(0,0,0,.55)"; c.fill();
+      c.beginPath(); c.moveTo(0, -16); c.lineTo(6, 4); c.lineTo(-6, 4); c.closePath(); c.fillStyle = "#ff5050"; c.fill();
+      c.beginPath(); c.moveTo(0, 16); c.lineTo(6, 4); c.lineTo(-6, 4); c.closePath(); c.fillStyle = "#cfd8e0"; c.fill(); c.restore();
+    },
+  };
+
+  CN.registerModule(Chart);
+})();

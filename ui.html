@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cook Navigator</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#10202e; --panel:#16293a; --line:#27425a; --txt:#dbe7f1; --mut:#8ea6ba; --acc:#2fa8e0; --ok:#3ec28f; --bad:#e5604d; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--txt); font: 13px/1.4 system-ui, sans-serif; }
+  #app { display: flex; height: 100%; }
+  #side { width: 360px; min-width: 360px; overflow-y: auto; background: var(--panel); border-right: 1px solid var(--line); padding: 10px 12px 40px; }
+  #map { flex: 1; }
+  h1 { font-size: 15px; margin: 0 0 8px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--mut); margin: 16px 0 6px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .row > label { color: var(--mut); min-width: 78px; }
+  input[type=number], input[type=text], input[type=password], select { background: #0c1824; color: var(--txt); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; width: 90px; }
+  input[type=password], input[type=text].wide { width: 100%; }
+  button { background: #1d3a52; color: var(--txt); border: 1px solid var(--line); border-radius: 4px; padding: 4px 9px; cursor: pointer; }
+  button:hover { background: #25496a; }
+  button.primary { background: var(--acc); color: #04202f; border-color: var(--acc); font-weight: 600; }
+  button.on { background: var(--acc); color: #04202f; border-color: var(--acc); }
+  button.x { padding: 0 6px; color: var(--bad); }
+  .seg { display: flex; } .seg button { border-radius: 0; flex: 1; } .seg button:first-child { border-radius: 4px 0 0 4px; } .seg button:last-child { border-radius: 0 4px 4px 0; }
+  table { width: 100%; border-collapse: collapse; } td { padding: 2px 4px; border-bottom: 1px solid #1d3347; font-variant-numeric: tabular-nums; }
+  td.k { color: var(--mut); } .mut { color: var(--mut); } .ok { color: var(--ok); } .bad { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 12px; } .grid div span { color: var(--mut); }
+  #toast { position: fixed; bottom: 14px; left: 380px; background: #0c1824; border: 1px solid var(--line); padding: 8px 12px; border-radius: 6px; display: none; z-index: 1000; }
+  .pt { font-size: 11px; font-weight: 700; color: #fff; background: #2a7fd0; border: 2px solid #fff; border-radius: 50%; width: 22px; height: 22px; line-height: 18px; text-align: center; }
+  .pt.s { background: var(--ok); } .pt.e { background: var(--bad); }
+  svg.tide { width: 100%; height: 60px; background: #0c1824; border: 1px solid var(--line); border-radius: 4px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <h1>⛵ Cook Navigator</h1>
+
+    <h2 style="margin-top:6px">Route</h2>
+    <div class="seg" id="modeBtns">
+      <button data-m="start">Set start</button>
+      <button data-m="wp">Add waypoint</button>
+      <button data-m="end">Set end</button>
+    </div>
+    <div class="mut" style="margin:4px 0">Click the map in the chosen mode. Drag markers to adjust.</div>
+    <table id="pts"></table>
+    <div class="row">
+      <label>Route mode</label>
+      <select id="mode" style="width:150px">
+        <option value="loop">Loop (end → start → …)</option>
+        <option value="reverse">Reverse (out and back)</option>
+        <option value="stop">Stop at end</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Boat speed</label>
+      <select id="speedMode" style="width:90px"><option value="auto">Auto</option><option value="manual">Manual</option></select>
+      <input type="number" id="speed" min="0" max="40" step="0.5" value="6"> <span class="mut">kn</span>
+    </div>
+    <div class="row">
+      <button class="primary" id="applyRestart">Apply &amp; restart at start</button>
+      <button id="apply">Apply (keep boat)</button>
+      <button id="clearWps">Clear waypoints</button>
+    </div>
+
+    <h2>Wind, current &amp; tide</h2>
+    <div class="seg" id="wxBtns"><button data-s="live">Live (online)</button><button data-s="manual">Manual</button></div>
+    <div id="wxLive" style="margin-top:6px">
+      <div class="grid" id="wxLiveVals"></div>
+      <div class="mut" id="wxLiveNote" style="margin:4px 0"></div>
+      <svg class="tide" id="tide" viewBox="0 0 300 60" preserveAspectRatio="none"></svg>
+      <div class="row"><button id="wxRefresh">Refresh now</button><span class="mut" id="wxAge"></span></div>
+    </div>
+    <div id="wxManual" style="display:none;margin-top:6px">
+      <div class="row"><label>Wind from</label><input type="number" id="twd" min="0" max="360"> <span class="mut">° true</span></div>
+      <div class="row"><label>Wind speed</label><input type="number" id="tws" min="0" max="80" step="0.5"> <span class="mut">kn</span></div>
+      <div class="row"><label>Current</label><input type="number" id="curKn" min="0" max="10" step="0.1"> <span class="mut">kn</span></div>
+      <div class="row"><label>Flowing to</label><input type="number" id="curDir" min="0" max="360"> <span class="mut">° true</span></div>
+      <div class="mut">Press Apply to use these values.</div>
+    </div>
+
+    <h2>AIS targets</h2>
+    <div class="row"><label>Simulated</label><input type="number" id="simCount" min="0" max="40"> <span class="mut">targets (1st is a crossing-course test)</span></div>
+    <div class="row"><label><input type="checkbox" id="realAis"> Real AIS</label><span class="mut">via aisstream.io</span></div>
+    <div id="realBox">
+      <div class="row"><input type="password" id="apiKey" placeholder="aisstream.io API key" autocomplete="off"></div>
+      <div class="row"><label>Radius</label><input type="number" id="radius" min="1" max="100"> <span class="mut">nm around boat</span></div>
+    </div>
+    <div class="mut" id="aisStatus"></div>
+    <div class="mut">Press Apply to use these settings.</div>
+
+    <h2>Boat (live)</h2>
+    <div class="grid" id="live"></div>
+  </div>
+  <div id="map"></div>
+</div>
+<div id="toast"></div>
+
+<script>
+let cfg = null, mode = 'wp', state = null;
+const $ = id => document.getElementById(id);
+const fmt = (v, d = 1) => (v === null || v === undefined) ? '–' : Number(v).toFixed(d);
+
+// ---------- map
+const map = L.map('map').setView([50.79, -1.275], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenSeaMap' }).addTo(map);
+const routeLine = L.polyline([], { color: '#2fa8e0', weight: 3, dashArray: '8 6' }).addTo(map);
+let ptMarkers = [], boatMarker = null, trail = L.polyline([], { color: '#ffd24a', weight: 2, opacity: .8 }).addTo(map);
+const aisMarkers = new Map();
+
+function ptIcon(label, cls) { return L.divIcon({ className: '', html: `<div class="pt ${cls}">${label}</div>`, iconSize: [22, 22], iconAnchor: [11, 11] }); }
+function arrowIcon(color, size, deg, stroke) {
+  return L.divIcon({ className: '', iconSize: [size, size], iconAnchor: [size / 2, size / 2],
+    html: `<svg width="${size}" height="${size}" viewBox="0 0 20 20" style="transform:rotate(${deg}deg)"><path d="M10 1 L17 18 L10 14 L3 18 Z" fill="${color}" stroke="${stroke || '#fff'}" stroke-width="1.5"/></svg>` });
+}
+
+function allPoints() {
+  const r = cfg.route, out = [];
+  if (r.start) out.push(r.start);
+  r.waypoints.forEach(p => out.push(p));
+  if (r.end) out.push(r.end);
+  return out;
+}
+
+function redraw() {
+  ptMarkers.forEach(m => map.removeLayer(m)); ptMarkers = [];
+  const r = cfg.route;
+  const add = (pos, label, cls, onMove) => {
+    const m = L.marker(pos, { icon: ptIcon(label, cls), draggable: true }).addTo(map);
+    m.on('drag', () => { const ll = m.getLatLng(); onMove([ll.lat, ll.lng]); routeLine.setLatLngs(allPoints()); renderTable(); });
+    ptMarkers.push(m);
+  };
+  if (r.start) add(r.start, 'S', 's', p => r.start = p);
+  r.waypoints.forEach((p, i) => add(p, i + 1, '', q => r.waypoints[i] = q));
+  if (r.end) add(r.end, 'E', 'e', p => r.end = p);
+  routeLine.setLatLngs(r.mode === 'loop' && r.end ? [...allPoints(), r.start] : allPoints());
+  renderTable();
+}
+
+function renderTable() {
+  const r = cfg.route, rows = [];
+  const row = (tag, p, del) => `<tr><td><b>${tag}</b></td><td>${p ? p[0].toFixed(5) : '–'}</td><td>${p ? p[1].toFixed(5) : '–'}</td><td>${del || ''}</td></tr>`;
+  rows.push(row('Start', r.start));
+  r.waypoints.forEach((p, i) => rows.push(row('WP' + (i + 1), p, `<button class="x" onclick="delWp(${i})">✕</button>`)));
+  rows.push(row('End', r.end, r.end ? `<button class="x" onclick="cfg.route.end=null;redraw()">✕</button>` : ''));
+  $('pts').innerHTML = rows.join('');
+}
+window.delWp = i => { cfg.route.waypoints.splice(i, 1); redraw(); };
+
+map.on('click', e => {
+  const p = [e.latlng.lat, e.latlng.lng], r = cfg.route;
+  if (mode === 'start') r.start = p;
+  else if (mode === 'end') r.end = p;
+  else r.waypoints.push(p);
+  redraw();
+});
+
+document.querySelectorAll('#modeBtns button').forEach(b => b.onclick = () => setMode(b.dataset.m));
+function setMode(m) { mode = m; document.querySelectorAll('#modeBtns button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); }
+setMode('wp');
+
+// ---------- forms
+let wxSource = 'live';
+function setWx(s) {
+  wxSource = s;
+  document.querySelectorAll('#wxBtns button').forEach(b => b.classList.toggle('on', b.dataset.s === s));
+  $('wxLive').style.display = s === 'live' ? '' : 'none';
+  $('wxManual').style.display = s === 'manual' ? '' : 'none';
+}
+document.querySelectorAll('#wxBtns button').forEach(b => b.onclick = () => setWx(b.dataset.s));
+$('realAis').onchange = () => $('realBox').style.display = $('realAis').checked ? '' : 'none';
+$('speedMode').onchange = () => $('speed').disabled = $('speedMode').value === 'auto';
+
+function fillForms() {
+  $('mode').value = cfg.route.mode;
+  $('speedMode').value = cfg.speed_kn === null ? 'auto' : 'manual';
+  $('speed').value = cfg.speed_kn === null ? 6 : cfg.speed_kn; $('speed').disabled = cfg.speed_kn === null;
+  setWx(cfg.weather.source);
+  $('twd').value = cfg.weather.twd; $('tws').value = cfg.weather.tws;
+  $('curKn').value = cfg.weather.cur_kn; $('curDir').value = cfg.weather.cur_dir;
+  $('simCount').value = cfg.ais.sim_count; $('realAis').checked = cfg.ais.real_enabled;
+  $('radius').value = cfg.ais.radius_nm; $('apiKey').value = '';
+  $('apiKey').placeholder = cfg.ais.api_key_set ? 'API key saved (type to replace)' : 'aisstream.io API key';
+  $('realBox').style.display = cfg.ais.real_enabled ? '' : 'none';
+}
+
+function collect(restart) {
+  const r = cfg.route;
+  const body = {
+    restart,
+    route: { start: r.start, waypoints: r.waypoints, end: r.end, mode: $('mode').value },
+    speed_kn: $('speedMode').value === 'auto' ? null : parseFloat($('speed').value),
+    weather: { source: wxSource, twd: parseFloat($('twd').value), tws: parseFloat($('tws').value),
+               cur_kn: parseFloat($('curKn').value), cur_dir: parseFloat($('curDir').value) },
+    ais: { sim_count: parseInt($('simCount').value || 0), real_enabled: $('realAis').checked, radius_nm: parseFloat($('radius').value) },
+  };
+  if ($('apiKey').value.trim()) body.ais.api_key = $('apiKey').value.trim();
+  return body;
+}
+
+async function apply(restart) {
+  const res = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collect(restart)) });
+  const j = await res.json();
+  if (!res.ok) return toast('Error: ' + j.error, true);
+  cfg = j; fillForms(); redraw(); trail.setLatLngs([]);
+  toast(restart ? 'Applied — boat restarted at start' : 'Applied');
+}
+$('applyRestart').onclick = () => apply(true);
+$('apply').onclick = () => apply(false);
+$('clearWps').onclick = () => { cfg.route.waypoints = []; redraw(); };
+$('wxRefresh').onclick = async () => { await fetch('/api/weather/refresh', { method: 'POST' }); toast('Refreshing…'); };
+
+function toast(msg, bad) {
+  const t = $('toast'); t.textContent = msg; t.style.color = bad ? 'var(--bad)' : 'var(--txt)'; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = 'none', 3500);
+}
+
+// ---------- live polling
+function updateLive(s) {
+  const b = s.boat;
+  $('live').innerHTML = [
+    ['Position', `${b.lat.toFixed(4)}, ${b.lon.toFixed(4)}`], ['Heading (M)', fmt(b.hdg) + '°'],
+    ['COG', fmt(b.cog) + '°'], ['SOG', fmt(b.sog) + ' kn'], ['STW', fmt(b.stw) + ' kn'], ['Depth', fmt(b.depth) + ' m'],
+    ['App. wind', `${fmt(b.awa, 0)}° / ${fmt(b.aws)} kn`], ['True wind', `${fmt(b.twd, 0)}° / ${fmt(b.tws)} kn`],
+    ['Set / drift', `${fmt(b.cur_to, 0)}° / ${fmt(b.cur_kn)} kn`], ['Next point', b.arrived ? 'arrived' : '#' + b.wp],
+  ].map(([k, v]) => `<div><span>${k}</span><br>${v}</div>`).join('');
+
+  const ll = [b.lat, b.lon];
+  if (!boatMarker) { boatMarker = L.marker(ll, { icon: arrowIcon('#ffd24a', 30, b.hdg_true), zIndexOffset: 1000 }).addTo(map); map.setView(ll, 12); }
+  boatMarker.setLatLng(ll); boatMarker.setIcon(arrowIcon('#ffd24a', 30, b.hdg_true));
+  const tl = trail.getLatLngs(); tl.push(ll); if (tl.length > 600) tl.shift(); trail.setLatLngs(tl);
+
+  // AIS
+  const seen = new Set();
+  s.ais.forEach(t => {
+    seen.add(t.mmsi);
+    const color = t.intercept ? '#ff3b30' : t.cls === 'A' ? '#ff9f1c' : '#b07cff';
+    const stroke = t.real ? '#00e5ff' : '#fff';
+    const deg = t.hdg ?? t.cog ?? 0;
+    const NAV = { 0: 'under way (engine)', 1: 'at anchor', 5: 'moored', 7: 'fishing', 8: 'sailing' };
+    const tip = `<b>${t.name || 'MMSI ' + t.mmsi}</b><br>MMSI ${t.mmsi} · Class ${t.cls} · ${t.real ? 'real' : 'simulated' + (t.kind ? ' ' + t.kind : '')}` +
+      `${t.cls === 'A' && NAV[t.navstatus] ? '<br>' + NAV[t.navstatus] : ''}<br>SOG ${fmt(t.sog)} kn · COG ${fmt(t.cog, 0)}°`;
+    let m = aisMarkers.get(t.mmsi);
+    if (!m) { m = L.marker([t.lat, t.lon], { icon: arrowIcon(color, 18, deg, stroke) }).addTo(map).bindTooltip(tip); aisMarkers.set(t.mmsi, m); }
+    m.setLatLng([t.lat, t.lon]); m.setIcon(arrowIcon(color, 18, deg, stroke)); m.setTooltipContent(tip);
+  });
+  for (const [k, m] of aisMarkers) if (!seen.has(k)) { map.removeLayer(m); aisMarkers.delete(k); }
+  const nReal = s.ais.filter(t => t.real).length;
+  $('aisStatus').innerHTML = `Showing ${s.ais.length} targets (${nReal} real). Real feed: <b>${s.ais_status}</b><br>Land mask for simulated traffic: <b>${s.land}</b>`;
+
+  // weather
+  const lv = s.env.live;
+  if (lv) {
+    const cur = lv.cur_kn === null ? 'n/a here' : `${fmt(lv.cur_kn)} kn → ${fmt(lv.cur_to, 0)}°`;
+    $('wxLiveVals').innerHTML = [
+      ['Wind from', `${fmt(lv.twd, 0)}° @ ${fmt(lv.tws)} kn`], ['Gusts', fmt(lv.gust) + ' kn'],
+      ['Tide height', lv.tide_m === null ? 'n/a here' : fmt(lv.tide_m, 2) + ' m'], ['Waves', lv.wave_m === null ? 'n/a' : fmt(lv.wave_m, 1) + ' m'],
+      ['Current', cur],
+    ].map(([k, v]) => `<div><span>${k}</span><br>${v}</div>`).join('');
+    $('wxAge').textContent = `updated ${Math.round(lv.age_s / 60)} min ago`;
+    $('wxLiveNote').textContent = lv.marine_error ? 'Marine data unavailable: ' + lv.marine_error : 'Source: Open-Meteo (model data ≈ 5–10 km grid; not a substitute for tide tables).';
+    drawTide(lv.tide_series, lv.marine_time);
+  } else {
+    $('wxLiveVals').innerHTML = '';
+    $('wxLiveNote').textContent = s.env.error ? 'Fetch failed: ' + s.env.error : 'Waiting for first fetch…';
+    $('wxLiveNote').className = s.env.error ? 'bad' : 'mut';
+  }
+}
+
+function drawTide(series, nowStr) {
+  const svg = $('tide');
+  if (!series || series.length < 2) { svg.innerHTML = ''; return; }
+  const ys = series.map(p => p[1]), lo = Math.min(...ys), hi = Math.max(...ys), span = (hi - lo) || 1;
+  const X = i => i / (series.length - 1) * 300, Y = v => 54 - (v - lo) / span * 46;
+  const pts = series.map((p, i) => `${X(i).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ');
+  const ni = nowStr ? series.findIndex(p => p[0] >= nowStr) : -1;
+  svg.innerHTML = `<polyline points="${pts}" fill="none" stroke="#2fa8e0" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
+    (ni >= 0 ? `<line x1="${X(ni)}" x2="${X(ni)}" y1="0" y2="60" stroke="#ffd24a" stroke-width="1" vector-effect="non-scaling-stroke"/>` : '') +
+    `<text x="3" y="9" font-size="8" fill="#8ea6ba">${hi.toFixed(1)} m</text><text x="3" y="58" font-size="8" fill="#8ea6ba">${lo.toFixed(1)} m (tide height, yesterday→tomorrow)</text>`;
+}
+
+async function poll() {
+  try { state = await (await fetch('/api/state')).json(); updateLive(state); } catch (e) { /* server restarting */ }
+  setTimeout(poll, 1000);
+}
+
+(async () => {
+  cfg = await (await fetch('/api/config')).json();
+  fillForms(); redraw();
+  const pts = allPoints(); if (pts.length) map.fitBounds(L.latLngBounds(pts).pad(0.4));
+  poll();
+})();
+</script>
+</body>
+</html>

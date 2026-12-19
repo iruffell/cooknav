@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Cook Navigator</title>
+<link rel="stylesheet" href="/static/shell.css">
+</head>
+<body data-theme="night">
+<div id="app">
+  <header id="top">
+    <div class="brand">⛵ Cook Navigator</div>
+    <div id="alarm" class="alarm" hidden></div>
+    <div class="spacer"></div>
+    <div id="chips">
+      <span class="chip" id="chip-gps" title="GPS">GPS</span>
+      <span class="chip" id="chip-src" title="Data source">DATA</span>
+      <span class="chip" id="chip-clock" title="Clock">--:--:--</span>
+    </div>
+    <button class="btn icon" id="btn-theme" title="Day / Night / Red">◐</button>
+    <button class="btn icon" id="btn-settings" title="Settings">⚙</button>
+  </header>
+  <nav id="rail"></nav>
+  <main id="view"></main>
+  <div id="toasts"></div>
+</div>
+<dialog id="settings"></dialog>
+<script src="/static/shell.js"></script>
+</body>
+</html>

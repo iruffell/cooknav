@@ -1,0 +1,10 @@
+__pycache__/
+.DS_Store
+# runtime state / caches (tile cache, track, routes, coastline)
+navigator/data/
+coast_cache/
+# simulator config can hold an AIS API key
+nmea2k_config.json
+nmea2k_config.json.tmp
+# local screenshots
+opencpn*.png

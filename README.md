@@ -1,0 +1,62 @@
+# Cook Navigator
+
+A modular, browser-based boat navigation system in the style of Garmin / B&G / Raymarine / OpenCPN.
+A small **core** gathers sensor data and does the navigation maths; web **modules** plug into it to
+provide the screens. Chart data is OpenStreetMap plus **OpenSeaMap** seamarks; AIS comes from
+[Open Waters](https://openwaters.io/ais/). A built-in **NMEA 2000 boat simulator** stands in for real
+sensors while the boat is on the hard.
+
+![Chart: route, AIS target details and closest-approach line](docs/chart.jpg)
+
+| Wind | Steer |
+| --- | --- |
+| ![Wind page](docs/wind.jpg) | ![Steer page](docs/steer.jpg) |
+
+## Features
+
+* **Chart**: OpenSeaMap seamarks over OSM, north / course / heading up, track, routes, saved waypoints,
+  man-overboard, tap-to-select AIS targets (details panel, target list, CPA line), unit-aware data bar.
+* **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth
+  (trace + shallow alarm), Boat (heel, pitch, rudder, environment).
+* **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
+  configurable units.
+* **Core**: NMEA 0183 over TCP in; BTW, DTW, XTE, ETA, VMG; AIS CPA/TCPA; track log; routes and
+  waypoints persisted to disk; caching tile proxy so previously viewed areas work offline.
+* **Simulator** (`nmea2k_sim.py`): emits NMEA 2000 PGNs (SocketCAN) and NMEA 0183 (TCP), with
+  land-aware simulated AIS traffic, its own map-editor UI on port 8080.
+
+## Layout
+
+```
+navigator/            core.py, run.sh, web/ (shell), modules/chart, modules/instruments
+nmea2k_sim.py, ui.html   boat simulator and its UI
+fetch_charts.sh       downloads OpenSeaMap KAP chart bundles (for OpenCPN, not used by the app yet)
+```
+
+## Run
+
+Pure Python standard library (3.8+), nothing to install.
+
+```bash
+cd navigator && ./run.sh      # simulator on :8080, Cook Navigator on http://localhost:8090/
+```
+
+Point the core at a real NMEA 0183 TCP source instead:
+
+```bash
+python3 navigator/core.py --nmea-host 192.168.1.20 --nmea-port 10110 --web 8090
+```
+
+Useful options: `--openwaters-radius NM`, `--no-openwaters`, `--sim-http URL` (simulated AIS),
+`--ua "CookNavigator/0.1 (your contact)"` (Open Waters asks apps to identify themselves).
+
+Detailed architecture and how to write a module: [navigator/README.md](navigator/README.md).
+
+## Data sources and licences
+
+* Map tiles: © OpenStreetMap contributors, © OpenSeaMap (cached locally by the core; please don't
+  bulk-download from the public servers).
+* AIS: Open Waters AIS and its sources (e.g. AISHub); each source has its own terms, attribution is
+  shown in the chart footer. **Not for navigation.**
+
+This is a hobby project and **must not be relied on for navigation**.
