@@ -18,7 +18,7 @@
   // ---- persistent module state (survives switching screens)
   const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
   view.rot = 0;
-  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true }, LS.get("chart.opts", {}));
+  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false }, LS.get("chart.opts", {}));
   const tiles = new Map();
   let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
 
@@ -35,6 +35,74 @@
     return [lat + d * Math.cos(c) / 60, lon + d * Math.sin(c) / (60 * Math.cos(G.rad(lat)))];
   }
   let selected = null, lastList = 0;
+
+  // ---- depth layer: Open Waters Seascape Terrarium DEM tiles, decoded and shaded in the browser
+  // pixel value v = R*256 + G + B/256 - 32768 (metres): v<0 depth below datum, 0 water of unknown depth, 1 drying, 2 land.
+  const DEPTH_PX = 512, DEPTH_MAXZ = 14, depthTiles = new Map();
+  const CODE_UNKNOWN = 65533, CODE_DRYING = 65534, CODE_LAND = 65535;
+  const BANDS = [[0.55, "255,70,70"], [0.55, "60,150,230"], [0.5, "110,185,240"], [0.4, "170,215,245"], [0.3, "215,235,250"], [0.15, "255,255,255"]];
+  function depthBandsM(safety) { return [...new Set([Math.max(0.5, safety || 2), 5, 10, 20, 50])].sort((a, b) => a - b); }
+  function shadeDepth(t, safety) {
+    const th = depthBandsM(safety), n = DEPTH_PX, dm = t.dm, bandOf = new Int8Array(n * n);
+    for (let i = 0; i < dm.length; i++) {
+      const c = dm[i];
+      if (c === CODE_DRYING) bandOf[i] = -2; else if (c >= CODE_UNKNOWN) bandOf[i] = -1;
+      else { const d = c / 4; let b = 0; while (b < th.length && d >= th[b]) b++; bandOf[i] = b; }
+    }
+    const img = t.ctx.createImageData(n, n), o = img.data;
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const i = y * n + x, b = bandOf[i], p = i * 4;
+      if (b === -1) continue;
+      if (b === -2) { o[p] = 190; o[p + 1] = 200; o[p + 2] = 90; o[p + 3] = 130; continue; }
+      const [a, rgb] = BANDS[Math.min(b, BANDS.length - 1)], [r, g, bl] = rgb.split(",");
+      const edge = (x < n - 1 && bandOf[i + 1] >= 0 && bandOf[i + 1] !== b) || (y < n - 1 && bandOf[i + n] >= 0 && bandOf[i + n] !== b);
+      if (edge) { o[p] = 20; o[p + 1] = 70; o[p + 2] = 140; o[p + 3] = 210; } else { o[p] = +r; o[p + 1] = +g; o[p + 2] = +bl; o[p + 3] = Math.round(a * 255); }
+    }
+    t.ctx.putImageData(img, 0, 0); t.safety = safety;
+  }
+  function getDepthTile(z, x, y, request) {
+    const k = z + "/" + x + "/" + y; let t = depthTiles.get(k);
+    if (!t && request) {
+      t = { ok: false, fail: false, size: DEPTH_PX, img: document.createElement("canvas") };
+      t.img.width = t.img.height = DEPTH_PX; t.ctx = t.img.getContext("2d", { willReadFrequently: true });
+      const im = new Image();
+      im.onload = () => {
+        try {
+          const c = document.createElement("canvas"); c.width = c.height = DEPTH_PX;
+          const cx = c.getContext("2d", { willReadFrequently: true }); cx.drawImage(im, 0, 0, DEPTH_PX, DEPTH_PX);
+          const px = cx.getImageData(0, 0, DEPTH_PX, DEPTH_PX).data, dm = new Uint16Array(DEPTH_PX * DEPTH_PX);
+          for (let i = 0; i < dm.length; i++) {
+            const v = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
+            dm[i] = v < -0.001 ? Math.min(65000, Math.round(-v * 4)) : v < 0.5 ? CODE_UNKNOWN : v < 1.5 ? CODE_DRYING : CODE_LAND;
+          }
+          t.dm = dm; shadeDepth(t, CN.state ? CN.state.settings.depth_alarm_m : 2); t.ok = true; Chart.redraw();
+        } catch (e) { t.fail = true; }
+      };
+      im.onerror = () => { t.fail = true; };
+      im.src = "/tiles/depth/" + k + ".png";
+      depthTiles.set(k, t);
+      if (depthTiles.size > 70) { let n = 0; for (const key of depthTiles.keys()) { depthTiles.delete(key); if (++n > 20) break; } }
+    }
+    return t;
+  }
+  /** Charted depth in metres at a position from the loaded tiles: number, "drying", "land" or null (not available). */
+  function depthAt(lat, lon) {
+    for (let z = Math.min(Math.floor(view.zoom), DEPTH_MAXZ); z >= 4; z--) {
+      const w = px(lat, lon, z), wx = w[0] * 2, wy = w[1] * 2, tx = Math.floor(wx / DEPTH_PX), ty = Math.floor(wy / DEPTH_PX);
+      const t = getDepthTile(z, tx, ty, false);
+      if (t && t.ok) {
+        const c = t.dm[Math.min(DEPTH_PX - 1, Math.floor(wy - ty * DEPTH_PX)) * DEPTH_PX + Math.min(DEPTH_PX - 1, Math.floor(wx - tx * DEPTH_PX))];
+        return c === CODE_LAND ? "land" : c === CODE_DRYING ? "drying" : c === CODE_UNKNOWN ? null : c / 4;
+      }
+    }
+    return null;
+  }
+  function depthLine(ll) {
+    if (!opts.depth) return "";
+    const d = depthAt(ll[0], ll[1]);
+    if (d === null) return "";
+    return `<div>Charted depth <b>${typeof d === "number" ? "≈ " + CN.fmt.depth(d) + " " + CN.fmt.depthU() : d}</b></div>`;
+  }
 
   function getTile(layer, z, x, y, request) {
     const k = layer + "/" + z + "/" + x + "/" + y;
@@ -74,6 +142,7 @@
         <div class="ch-panel ch-ais" hidden></div>
         <div class="ch-panel ch-tgt" hidden></div>
         <div class="ch-panel ch-pop" hidden></div>
+        <div class="ch-legend" hidden></div>
         <div class="ch-nopos" hidden>NO POSITION</div>
         <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
       </div>`;
@@ -113,7 +182,7 @@
           else { b.classList.remove("arm"); b.textContent = "MOB"; CN.post("/api/mob").catch(() => {}); }
         }
       };
-      Chart.syncCtl();
+      Chart.syncCtl(); Chart.syncLegend();
       Chart.bindPointer(Chart.oc);
       Chart.ro = new ResizeObserver(() => Chart.resize()); Chart.ro.observe(host);
       Chart.unTheme = CN.onState((s, kind) => { if (kind) Chart.redraw(); });
@@ -135,6 +204,15 @@
       m.textContent = { north: "N", course: "C", head: "H" }[view.mode];
       m.title = { north: "North up", course: "Course up", head: "Heading up" }[view.mode];
       f.style.display = view.follow ? "none" : "";
+    },
+
+    syncLegend() {
+      const el = $(".ch-legend", Chart.host); if (!el) return;
+      el.hidden = !opts.depth; if (!opts.depth) return;
+      const th = depthBandsM(CN.state ? CN.state.settings.depth_alarm_m : 2), f = v => CN.fmt.depth(v, CN.units.depth === "m" ? (v < 1 ? 1 : 0) : 0), u = CN.fmt.depthU(), cols = BANDS.map(b => `rgba(${b[1]},${Math.max(b[0], 0.5)})`);
+      const lbl = ["< " + f(th[0]), f(th[0]) + "–" + f(th[1]), f(th[1]) + "–" + f(th[2]), f(th[2]) + "–" + f(th[3]), f(th[3]) + "–" + f(th[4]), "> " + f(th[4])];
+      el.innerHTML = `<b>Depth (${u})</b>` + lbl.map((l, i) => `<div><i style="background:${cols[i]}"></i>${l}</div>`).join("") + `<small>approximate · not for navigation</small>`;
+      Chart._legendKey = th.join() + CN.units.depth;
     },
 
     resize() {
@@ -162,8 +240,10 @@
       if (s.nav.idx !== Chart._act || s.nav.active !== Chart._navOn) { Chart._act = s.nav.idx; Chart._navOn = s.nav.active; Chart.renderRoute(); }
       Chart.nopos.hidden = d.lat !== null || view.lat === null;
       Chart.refreshAis(s);
+      if (opts.depth && Chart._legendKey !== depthBandsM(s.settings.depth_alarm_m).join() + CN.units.depth) Chart.syncLegend();
       const at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · ");
-      if (at !== Chart._attr) { Chart._attr = at; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
+      const akey = at + "|" + opts.depth;
+      if (akey !== Chart._attr) { Chart._attr = akey; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth ? " · Depth: © Open Waters Seascape" : "") + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
       Chart.redraw();
     },
 
@@ -245,7 +325,7 @@
         if (h.type === "rpt") acts.push(["Remove", () => CN.post("/api/route/remove", { id: h.p.id })]);
         else { acts.push(["Add to route", () => CN.post("/api/route/add", h.p)]); acts.push(["Delete", () => CN.post("/api/waypoints/delete", { id: h.p.id })]); }
       } else {
-        extra = rb(ll);
+        extra = rb(ll) + depthLine(ll);
         acts = [["Go to", () => CN.post("/api/route/goto", { lat: ll[0], lon: ll[1], name: "GOTO" })],
           ["Add to route", () => CN.post("/api/route/add", { lat: ll[0], lon: ll[1] })],
           ["Save waypoint", () => { const n = prompt("Waypoint name", "WPT"); if (n !== null) return CN.post("/api/waypoints", { lat: ll[0], lon: ll[1], name: n || "WPT" }); }]];
@@ -337,9 +417,9 @@
 
     renderLayers() {
       const el = Chart.layersEl; if (el.hidden) return;
-      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"]];
+      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"]];
       el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
-      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.redraw(); };
+      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.redraw(); };
     },
 
     renderRoute() {
@@ -386,8 +466,24 @@
       const x0 = Math.floor(minx / size), x1 = Math.floor(maxx / size), y0 = Math.max(0, Math.floor(miny / size)), y1 = Math.min(n - 1, Math.floor(maxy / size));
       if ((x1 - x0 + 1) * (y1 - y0 + 1) > 150) return;
       c.save(); c.translate(ax, ay); c.rotate(-G.rad(view.rot));
-      const layers = []; if (opts.osm) layers.push("osm"); if (opts.seamark) layers.push("seamark");
+      const layers = []; if (opts.osm) layers.push("osm"); if (opts.depth) layers.push("depth"); if (opts.seamark) layers.push("seamark");
+      const safety = CN.state ? CN.state.settings.depth_alarm_m : 2;
       for (const layer of layers) {
+        if (layer === "depth") {
+          const zd = Math.min(zt, DEPTH_MAXZ), k0 = zt - zd, m0 = 1 << k0;
+          for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+            const ix = ((tx % n) + n) % n, dx = tx * size - C[0], dy = ty * size - C[1];
+            let drawn = false;
+            for (let k = 0; k <= 3 && zd - k >= 0 && !drawn; k++) {      // exact tile first, then coarser ones while loading
+              const sh = k0 + k, t = getDepthTile(zd - k, ix >> sh, ty >> sh, k === 0);
+              if (!t || !t.ok) { if (t && t.fail) break; continue; }
+              if (t.safety !== safety) shadeDepth(t, safety);
+              const f = DEPTH_PX >> sh, sx = (ix % (1 << sh)) * f, sy = (ty % (1 << sh)) * f;
+              c.drawImage(t.img, sx, sy, f, f, dx, dy, size + 0.6, size + 0.6); drawn = true;
+            }
+          }
+          continue;
+        }
         for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
           const ix = ((tx % n) + n) % n, dx = tx * size - C[0], dy = ty * size - C[1], t = getTile(layer, zt, ix, ty, true);
           if (t.ok) { c.drawImage(t.img, dx, dy, size + 0.6, size + 0.6); continue; }

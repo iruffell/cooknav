@@ -44,7 +44,10 @@ POS_STALE_S = 5.0
 TILE_LAYERS = {
     "osm": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     "seamark": "https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png",
+    # Open Waters Seascape bathymetry: Terrarium-encoded raster DEM (512 px WebP); see https://openwaters.io/charts/seascape/
+    "depth": "https://tiles.openwaters.io/seascape/{z}/{x}/{y}.webp",
 }
+TILE_CT = {"depth": "image/webp"}
 TILE_UA = "CookNavigator/0.1 (personal chartplotter; tile cache)"
 
 
@@ -803,11 +806,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self._send(404, {"error": "bad tile"})
+        ct = TILE_CT.get(layer, "image/png")
         cache = os.path.join(Core.data_dir, "tiles", layer, str(z), str(x), "%d.png" % y)
         if os.path.isfile(cache) and time.time() - os.path.getmtime(cache) < 30 * 86400:
             if os.path.getsize(cache) == 0:
-                return self._send(404, b"", "image/png", "max-age=86400")
-            return self._send(200, open(cache, "rb").read(), "image/png", "max-age=86400")
+                return self._send(404, b"", ct, "max-age=86400")
+            return self._send(200, open(cache, "rb").read(), ct, "max-age=86400")
         data, missing = None, False
         with TILE_SEM:
             try:
@@ -826,8 +830,8 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(data or b"")
             os.replace(cache + ".tmp", cache)
         if data:
-            return self._send(200, data, "image/png", "max-age=86400")
-        self._send(404, b"", "image/png", "max-age=60")
+            return self._send(200, data, ct, "max-age=86400")
+        self._send(404, b"", ct, "max-age=60")
 
     POST = {"/api/route": "api_route_set", "/api/route/goto": "api_goto", "/api/route/add": "api_route_add",
             "/api/route/remove": "api_route_remove", "/api/route/active": "api_route_active",

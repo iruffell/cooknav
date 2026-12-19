@@ -39,3 +39,9 @@
 .ch-tgt .tg-grid span { color:var(--dim); } .ch-tgt .tg-grid b { font-weight:600; text-align:right; overflow-wrap:anywhere; }
 .ch-tgt .acts { display:flex; gap:6px; margin-top:8px; }
 .ch-panel[hidden], .ch-nopos[hidden] { display:none !important; }
+.ch-legend { position:absolute; right:10px; bottom:26px; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:11px var(--mono); pointer-events:none; }
+.ch-legend b { display:block; margin-bottom:3px; }
+.ch-legend div { display:flex; align-items:center; gap:6px; line-height:1.5; }
+.ch-legend i { filter:var(--map-filter); width:16px; height:10px; border:1px solid #0006; display:inline-block; }
+.ch-legend small { color:var(--dim); display:block; margin-top:3px; font-size:10px; }
+.ch-legend[hidden] { display:none; }

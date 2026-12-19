@@ -14,7 +14,7 @@ sensors while the boat is on the hard.
 
 ## Features
 
-* **Chart**: OpenSeaMap seamarks over OSM, north / course / heading up, track, routes, saved waypoints,
+* **Chart**: OpenSeaMap seamarks over OSM, optional **depth shading and contours** (Open Waters Seascape, toggle in Layers; tap the chart for the charted depth at that point), north / course / heading up, track, routes, saved waypoints,
   man-overboard, tap-to-select AIS targets (details panel, target list, CPA line), unit-aware data bar.
 * **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth
   (trace + shallow alarm), Boat (heel, pitch, rudder, environment).
@@ -56,6 +56,8 @@ Detailed architecture and how to write a module: [navigator/README.md](navigator
 
 * Map tiles: © OpenStreetMap contributors, © OpenSeaMap (cached locally by the core; please don't
   bulk-download from the public servers).
+* Depth layer: Open Waters Seascape bathymetry (global open data, ~450 m, finer in places). Depths
+  are approximate, not tide-corrected and omit hazards: **not for navigation**.
 * AIS: Open Waters AIS and its sources (e.g. AISHub); each source has its own terms, attribution is
   shown in the chart footer. **Not for navigation.**
 
