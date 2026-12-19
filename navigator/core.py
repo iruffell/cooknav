@@ -23,6 +23,7 @@ AIS sources: Open Waters (https://openwaters.io/ais/, anonymous, polled) and opt
 import argparse
 import collections
 import datetime
+import http.client
 import json
 import math
 import os
@@ -124,6 +125,188 @@ class JsonFile:
         os.replace(tmp, self.path)
 
 
+# --------------------------------------------------------------------------- tides & currents
+class _V4HTTPS(http.client.HTTPSConnection):
+    """HTTPS connection that tries IPv4 addresses before IPv6, with a short per-address connect timeout."""
+
+    def connect(self):
+        last = OSError("no address")
+        for fam in (socket.AF_INET, socket.AF_INET6):
+            try:
+                infos = socket.getaddrinfo(self.host, self.port, fam, socket.SOCK_STREAM)
+            except OSError as e:
+                last = e
+                continue
+            for af, st, pr, _, sa in infos:
+                s = socket.socket(af, st, pr)
+                try:
+                    s.settimeout(min(6.0, self.timeout or 6.0))
+                    s.connect(sa)
+                    s.settimeout(self.timeout)
+                    self.sock = self._context.wrap_socket(s, server_hostname=self.host)
+                    return
+                except OSError as e:
+                    last = e
+                    s.close()
+        raise last
+
+
+class MarineData:
+    """Tide stations + predictions and tidal currents for the chart layers.
+
+    Tides:    Open Waters Tides API   (https://openwaters.io/api/tides/, harmonic predictions, free non-commercial)
+    Currents: Open Waters Currents API stations where they exist (mainly NOAA), plus Open-Meteo Marine model
+              currents on a ~9 km grid everywhere else (https://open-meteo.com/, CC BY 4.0).
+    Everything is cached so the Pi makes few requests; clients ask by bounding box.
+    """
+    OW = "https://api.openwaters.io"
+    OM = "https://marine-api.open-meteo.com/v1/marine"
+
+    def __init__(self, ua):
+        self.ua = ua
+        self.lock = threading.Lock()
+        self.stations = {}        # (kind, lat_cell, lon_cell) -> (ts, [station])
+        self.extremes = {}        # station id -> (ts, record)
+        self.cur_samples = {}     # station id -> (ts, sample)
+        self.grid = {}            # (i, j) -> (ts, sample or None)
+        self.sem = threading.Semaphore(4)
+
+    def _get(self, url, timeout=20):
+        """GET JSON.  Connects over IPv4 first (some hosts publish an IPv6 address that blackholes here, which made
+        urllib wait out its whole timeout) and returns as soon as the body parses as complete JSON (Open-Meteo's
+        chunked response otherwise stalls until the read times out)."""
+        u = urlparse(url)
+        with self.sem:
+            conn = _V4HTTPS(u.hostname, u.port or 443, timeout=timeout)
+            try:
+                conn.request("GET", u.path + ("?" + u.query if u.query else ""),
+                             headers={"User-Agent": self.ua, "Accept": "application/json"})
+                r = conn.getresponse()
+                if r.status >= 400:
+                    raise OSError("HTTP %d from %s" % (r.status, u.hostname))
+                buf = b""
+                while True:
+                    chunk = r.read1(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if buf.rstrip()[-1:] in (b"}", b"]"):
+                        try:
+                            return json.loads(buf)
+                        except ValueError:
+                            pass
+                return json.loads(buf)
+            finally:
+                conn.close()
+
+    @staticmethod
+    def _bbox(q):
+        minlon, minlat, maxlon, maxlat = [float(v) for v in q.split(",")]
+        if not (-90 <= minlat <= maxlat <= 90 and -180 <= minlon <= maxlon <= 180):
+            raise ValueError("bad bbox")
+        return minlon, minlat, maxlon, maxlat
+
+    def _stations_in(self, kind, bb, limit):
+        """Stations of kind 'tides'|'currents' inside bb, fetched per 1-degree cell and cached 12 h."""
+        minlon, minlat, maxlon, maxlat = bb
+        out, now = {}, time.time()
+        for la in range(int(math.floor(minlat)), int(math.floor(maxlat)) + 1):
+            for lo in range(int(math.floor(minlon)), int(math.floor(maxlon)) + 1):
+                key = (kind, la, lo)
+                hit = self.stations.get(key)
+                if not hit or now - hit[0] > 12 * 3600:
+                    try:
+                        d = self._get("%s/%s/stations?bbox=%d,%d,%d,%d&maxResults=100" % (self.OW, kind, lo, la, lo + 1, la + 1))
+                        hit = (now, [x for x in d if x.get("predictions")] if isinstance(d, list) else [])
+                    except (OSError, ValueError):
+                        hit = (now - 11 * 3600, hit[1] if hit else [])       # retry in an hour
+                    self.stations[key] = hit
+                for st in hit[1]:
+                    if minlon <= st["longitude"] <= maxlon and minlat <= st["latitude"] <= maxlat:
+                        out[st["id"]] = st
+        cx, cy = (minlon + maxlon) / 2, (minlat + maxlat) / 2
+        return sorted(out.values(), key=lambda st: (st["longitude"] - cx) ** 2 + (st["latitude"] - cy) ** 2)[:limit]
+
+    def tides(self, q):
+        out, now = [], time.time()
+        for st in self._stations_in("tides", self._bbox(q), 12):
+            hit = self.extremes.get(st["id"])
+            if not hit or now - hit[0] > 3 * 3600:
+                iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                try:
+                    src, _, sid = st["id"].partition("/")
+                    d = self._get("%s/tides/stations/%s/%s/extremes?start=%s&end=%s" % (
+                        self.OW, src, sid, iso(now - 86400), iso(now + 4 * 86400)))
+                    hit = (now, {"datum": d.get("datum"), "units": d.get("units"),
+                                 "extremes": [{"t": e["time"], "h": round(e["level"], 2), "high": bool(e.get("high"))}
+                                              for e in d.get("extremes", [])],
+                                 "credit": (d.get("station", {}).get("source", {}).get("name") or "")})
+                except (OSError, ValueError, KeyError):
+                    continue
+                self.extremes[st["id"]] = hit
+            out.append({"id": st["id"], "name": st["name"], "lat": st["latitude"], "lon": st["longitude"],
+                        "type": st.get("type"), **hit[1]})
+        return out
+
+    def _stream_sample(self, st):
+        now = time.time()
+        hit = self.cur_samples.get(st["id"])
+        if not hit or now - hit[0] > 600:
+            iso = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            src, _, sid = st["id"].partition("/")
+            d = self._get("%s/currents/stations/%s/%s/timeline?start=%s&end=%s" % (
+                self.OW, src, sid, iso(now - 600), iso(now + 3600)))
+            pts = d.get("timeline") or []
+            if not pts:
+                return None
+            def tt(p):
+                return datetime.datetime.fromisoformat(p["time"].replace("Z", "+00:00")).timestamp()
+            p = min(pts, key=lambda p: abs(tt(p) - now))
+            dr = p.get("direction")
+            if dr is None:
+                dr = d.get("floodDirection") if p.get("speed", 0) >= 0 else d.get("ebbDirection")
+            hit = (now, {"kn": round(p.get("magnitude", abs(p.get("speed", 0))), 2), "dir": dr,
+                         "phase": "flood" if p.get("speed", 0) >= 0 else "ebb"})
+            self.cur_samples[st["id"]] = hit
+        return hit[1]
+
+    def currents(self, q):
+        bb = self._bbox(q)
+        minlon, minlat, maxlon, maxlat = bb
+        stations = []
+        for st in self._stations_in("currents", bb, 14):
+            try:
+                smp = self._stream_sample(st)
+            except (OSError, ValueError, KeyError):
+                continue
+            if smp and smp["dir"] is not None:
+                stations.append({"id": st["id"], "name": st["name"], "lat": st["latitude"], "lon": st["longitude"], **smp})
+        # model grid (cells are 1/12 degree, queried at their centres)
+        cells, now = [], time.time()
+        for i in range(int(math.floor(minlat * 12)), int(math.floor(maxlat * 12)) + 1):
+            for j in range(int(math.floor(minlon * 12)), int(math.floor(maxlon * 12)) + 1):
+                cells.append((i, j))
+        if len(cells) > 220:
+            raise ValueError("area too large for the current grid; zoom in")
+        todo = [c for c in cells if c not in self.grid or now - self.grid[c][0] > 1800]
+        for k in range(0, len(todo), 40):
+            chunk = todo[k:k + 40]
+            la = ",".join("%.4f" % ((i + 0.5) / 12) for i, _ in chunk)
+            lo = ",".join("%.4f" % ((j + 0.5) / 12) for _, j in chunk)
+            try:
+                d = self._get("%s?latitude=%s&longitude=%s&current=ocean_current_velocity,ocean_current_direction"
+                              "&timezone=UTC" % (self.OM, la, lo))
+            except (OSError, ValueError):
+                break
+            for c, r in zip(chunk, d if isinstance(d, list) else [d]):
+                cur = r.get("current") or {}
+                v, dr = cur.get("ocean_current_velocity"), cur.get("ocean_current_direction")
+                self.grid[c] = (now, {"lat": r.get("latitude"), "lon": r.get("longitude"), "kn": round(v / 1.852, 2),
+                                      "dir": dr} if v is not None and dr is not None else None)
+        model = [self.grid[c][1] for c in cells if c in self.grid and self.grid[c][1]]
+        return {"stations": stations, "model": model}
+
+
 # --------------------------------------------------------------------------- core
 class Core:
     data_dir = os.path.join(HERE, "data")
@@ -167,6 +350,7 @@ class Core:
         self.alarms = []
         self.last_hist = 0.0
         self.started = time.time()
+        self.marine = MarineData(args.ua)
 
     # ---- sensor store
     def put(self, key, val):
@@ -761,6 +945,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, list(c.hist))
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
+        elif path in ("/api/tides", "/api/currents"):
+            try:
+                fn = c.marine.tides if path == "/api/tides" else c.marine.currents
+                self._send(200, fn(q.get("bbox", "").replace("%2C", ",")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+            except OSError as e:
+                self._send(502, {"error": "upstream: %s" % e})
         else:
             self._send(404, {"error": "not found"})
 

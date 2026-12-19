@@ -3,6 +3,7 @@
 (function () {
   "use strict";
   const CN = window.CN, $ = CN.$, G = CN.geo, LS = CN.LS, T = 256;
+  const css = n => getComputedStyle(document.body).getPropertyValue(n).trim();
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -18,7 +19,7 @@
   // ---- persistent module state (survives switching screens)
   const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
   view.rot = 0;
-  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false }, LS.get("chart.opts", {}));
+  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false, tides: false, currents: false }, LS.get("chart.opts", {}));
   const tiles = new Map();
   let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
 
@@ -113,6 +114,22 @@
     return p.m < 21 ? p.m.toFixed(1) : String(Math.round(p.m));
   }
 
+  // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
+  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {} };
+  const TIDE_MINZ = 7, CUR_MINZ = 10;
+  function tideState(st, t) {   // cosine interpolation between the surrounding high/low waters
+    const ex = st.ex; if (!ex || ex.length < 2) return null;
+    for (let i = 0; i < ex.length - 1; i++) {
+      if (ex[i].t <= t && t < ex[i + 1].t) {
+        const f = (t - ex[i].t) / (ex[i + 1].t - ex[i].t);
+        return { h: ex[i].h + (ex[i + 1].h - ex[i].h) * (1 - Math.cos(Math.PI * f)) / 2, rising: ex[i + 1].high, next: ex[i + 1], i };
+      }
+    }
+    return null;
+  }
+  const hhmm = t => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const curColor = kn => kn < 1 ? "#34c97a" : kn < 2 ? "#ffb020" : "#ff4d4d";
+
   /** Charted depth in metres at a position from the loaded tiles: number, "drying", "land" or null (not available). */
   function depthAt(lat, lon) {
     for (let z = Math.min(Math.floor(view.zoom), DEPTH_MAXZ); z >= 4; z--) {
@@ -170,7 +187,7 @@
         <div class="ch-panel ch-ais" hidden></div>
         <div class="ch-panel ch-tgt" hidden></div>
         <div class="ch-panel ch-pop" hidden></div>
-        <div class="ch-legend" hidden></div>
+        <div class="ch-legends"><div class="ch-mlegend ch-legend" hidden></div><div class="ch-legend ch-dlegend" hidden></div></div>
         <div class="ch-nopos" hidden>NO POSITION</div>
         <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
       </div>`;
@@ -235,12 +252,64 @@
     },
 
     syncLegend() {
-      const el = $(".ch-legend", Chart.host); if (!el) return;
+      Chart.syncMarineLegend();
+      const el = $(".ch-dlegend", Chart.host); if (!el) return;
       el.hidden = !opts.depth; if (!opts.depth) return;
       const th = depthBandsM(CN.state ? CN.state.settings.depth_alarm_m : 2), f = v => CN.fmt.depth(v, CN.units.depth === "m" ? (v < 1 ? 1 : 0) : 0), u = CN.fmt.depthU(), cols = BANDS.map(b => `rgba(${b[1]},${Math.max(b[0], 0.5)})`);
       const lbl = ["< " + f(th[0]), f(th[0]) + "–" + f(th[1]), f(th[1]) + "–" + f(th[2]), f(th[2]) + "–" + f(th[3]), f(th[3]) + "–" + f(th[4]), "> " + f(th[4])];
       el.innerHTML = `<b>Depth (${u})</b>` + lbl.map((l, i) => `<div><i style="background:${cols[i]}"></i>${l}</div>`).join("") + `<small>approximate · not for navigation</small>`;
       Chart._legendKey = th.join() + CN.units.depth;
+    },
+
+    syncAttr() {
+      const at = Chart._ais_at || "", akey = at + "|" + opts.depth + opts.soundings + opts.tides + opts.currents + marine.credit;
+      if (akey === Chart._attr) return; Chart._attr = akey;
+      $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth || opts.soundings ? " · Depth: © Open Waters Seascape" : "") +
+        (opts.tides ? " · Tides: Open Waters" + (marine.credit ? " / " + marine.credit : "") : "") + (opts.currents ? " · Currents: Open-Meteo.com, Open Waters" : "") +
+        (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : "");
+    },
+
+    syncMarineLegend() {
+      const el = $(".ch-mlegend", Chart.host); if (!el) return;
+      const parts = [];
+      if (opts.currents) parts.push(`<b>Current (${CN.fmt.speedU()})</b>` + [["<1", 0.5], ["1–2", 1.5], [">2", 2.5]].map(([l, v]) => `<div><i style="background:${curColor(v)}"></i>${l.replace(/[\d.]+/g, m => CN.fmt.speed(+m, 0))}</div>`).join("") + `<small>arrow = flows towards · thin = model</small>`);
+      if (opts.tides) parts.push(`<b>Tide height</b><div>↑ rising  ↓ falling</div><small>above chart datum · predicted</small>`);
+      el.hidden = !parts.length; el.innerHTML = parts.join("<hr>");
+    },
+
+    // fetch tide/current data for the visible area (debounced; the core caches upstream requests)
+    refreshMarine() {
+      if (!Chart._mounted || !Chart.W || (!opts.tides && !opts.currents)) return;
+      const c = [[0, 0], [Chart.W, 0], [0, Chart.H], [Chart.W, Chart.H]].map(p => Chart.screenToLatLon(p[0], p[1]));
+      let la0 = Math.min(...c.map(p => p[0])), la1 = Math.max(...c.map(p => p[0])), lo0 = Math.min(...c.map(p => p[1])), lo1 = Math.max(...c.map(p => p[1]));
+      const mla = (la1 - la0) * 0.08, mlo = (lo1 - lo0) * 0.08;
+      const bb = [clamp(lo0 - mlo, -180, 180), clamp(la0 - mla, -90, 90), clamp(lo1 + mlo, -180, 180), clamp(la1 + mla, -90, 90)].map((v, i) => i < 2 ? Math.floor(v * 10) / 10 : Math.ceil(v * 10) / 10).join(",");
+      const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "");
+      if (!want) return;
+      const key = bb + "|" + want;
+      if (key !== marine.want) { marine.want = key; marine.wantAt = now; setTimeout(() => Chart.refreshMarine(), 800); return; }   // wait for the view to settle
+      if (now - marine.wantAt < 700 || marine.busy) return;
+      const need = (f, k, at) => f && !(marine.fail[k] && marine.fail[k][0] === bb && now - marine.fail[k][1] < 60000) && (marine[k] !== bb || now - marine[at] > 300000);
+      const go = (url, k, at, apply) => { marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = bb; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [bb, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
+      if (need(want.includes("t"), "tideKey", "tideAt")) go("/api/tides?bbox=" + bb, "tideKey", "tideAt", d => { marine.tides = d.map(st => Object.assign(st, { ex: st.extremes.map(e => ({ t: Date.parse(e.t), h: e.h, high: e.high })) })); marine.credit = [...new Set(d.map(x => x.credit).filter(Boolean))].join(", "); });
+      else if (need(want.includes("c"), "curKey", "curAt")) go("/api/currents?bbox=" + bb, "curKey", "curAt", d => { marine.cur = d; });
+    },
+
+    tidePopup(st) {
+      const now = Date.now(), ts = tideState(st, now), D = CN.fmt;
+      const rows = st.ex.filter(e => e.t > now).slice(0, 4).map(e => `<div>${e.high ? "High" : "Low"} <b>${hhmm(e.t)}</b> · ${D.depth(e.h, 1)} ${D.depthU()}</div>`).join("");
+      return { title: esc(st.name) + " (tide)", html: `<div>Height now <b>${ts ? D.depth(ts.h, 1) + " " + D.depthU() + (ts.rising ? " ↑ rising" : " ↓ falling") : "---"}</b></div><div>Datum <b>${esc(st.datum || "?")}</b> · predicted</div>${rows}<canvas class="tide-curve" width="460" height="150"></canvas>`,
+        after(pop) {
+          const cv = $(".tide-curve", pop), c = cv.getContext("2d"), W = cv.width, H = cv.height, t0 = now - 6 * 3600e3, t1 = now + 18 * 3600e3, pts = [];
+          for (let t = t0; t <= t1; t += 600e3) { const v = tideState(st, t); if (v) pts.push([t, v.h]); }
+          if (pts.length < 2) return;
+          const lo = Math.min(...pts.map(p => p[1])) - 0.2, hi = Math.max(...pts.map(p => p[1])) + 0.2, X = t => (t - t0) / (t1 - t0) * (W - 10) + 5, Y = h => H - 18 - (h - lo) / (hi - lo) * (H - 30);
+          c.fillStyle = "rgba(80,160,230,.25)"; c.beginPath(); c.moveTo(X(pts[0][0]), H - 18); pts.forEach(p => c.lineTo(X(p[0]), Y(p[1]))); c.lineTo(X(pts[pts.length - 1][0]), H - 18); c.fill();
+          c.strokeStyle = "#4aa8ff"; c.lineWidth = 3; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke();
+          c.strokeStyle = "#ff5cf0"; c.lineWidth = 2; c.beginPath(); c.moveTo(X(now), 6); c.lineTo(X(now), H - 18); c.stroke();
+          c.fillStyle = css("--dim"); c.font = "20px ui-monospace,Menlo,monospace"; c.textAlign = "center";
+          for (let t = Math.ceil(t0 / 3 / 3600e3) * 3 * 3600e3; t <= t1; t += 3 * 3600e3) c.fillText(new Date(t).getHours() + "h", X(t), H - 2);
+        } };
     },
 
     resize() {
@@ -269,9 +338,8 @@
       Chart.nopos.hidden = d.lat !== null || view.lat === null;
       Chart.refreshAis(s);
       if (opts.depth && Chart._legendKey !== depthBandsM(s.settings.depth_alarm_m).join() + CN.units.depth) Chart.syncLegend();
-      const at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · ");
-      const akey = at + "|" + opts.depth + opts.soundings;
-      if (akey !== Chart._attr) { Chart._attr = akey; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth || opts.soundings ? " · Depth: © Open Waters Seascape" : "") + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
+      Chart._ais_at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · "); Chart.syncAttr();
+      Chart.refreshMarine();
       Chart.redraw();
     },
 
@@ -337,6 +405,8 @@
       if (S && opts.ais) for (const t of S.ais) if (t.lat !== null && near(t.lat, t.lon)) return { type: "ais", t };
       if (opts.route) for (const p of route.points) if (near(p.lat, p.lon)) return { type: "rpt", p };
       for (const w of wpts) if (near(w.lat, w.lon)) return { type: "wpt", p: w };
+      if (opts.tides && view.zoom >= TIDE_MINZ) for (const st of marine.tides) if (near(st.lat, st.lon)) return { type: "tide", st };
+      if (opts.currents && view.zoom >= CUR_MINZ) for (const c of marine.cur.stations.concat(marine.cur.model)) if (near(c.lat, c.lon)) return { type: "cur", c };
       return null;
     },
 
@@ -346,7 +416,15 @@
       let ll = Chart.screenToLatLon(sx, sy), title = "Position", extra = "", acts = [];
       const rb = (p) => me ? `<div>BRG <b>${CN.fmt.ang(G.brg(me, p))}°T</b> · DST <b>${CN.fmt.dist(G.dist(me, p))} ${CN.fmt.distU()}</b></div>` : "";
       if (h && h.type === "ais") { Chart.select(h.t.mmsi); return; }
-      if (h) {
+      let after = null;
+      if (h && h.type === "tide") {
+        const tp = Chart.tidePopup(h.st); ll = [h.st.lat, h.st.lon]; title = tp.title; extra = tp.html; after = tp.after;
+        acts = [["Go to", () => CN.post("/api/route/goto", { lat: ll[0], lon: ll[1], name: h.st.name })]];
+      } else if (h && h.type === "cur") {
+        const c = h.c; ll = [c.lat, c.lon]; title = c.name ? esc(c.name) + " (current)" : "Tidal current (model)";
+        extra = `<div>Flowing towards <b>${CN.fmt.ang(c.dir)}°T</b></div><div>Rate <b>${CN.fmt.speed(c.kn, 1)} ${CN.fmt.speedU()}</b>${c.phase ? " · " + c.phase : ""}</div><div style="color:var(--dim)">${c.name ? "harmonic prediction" : "model estimate, ~9 km grid"}</div>`;
+        acts = [];
+      } else if (h) {
         ll = [h.p.lat, h.p.lon]; title = esc(h.p.name) + (h.type === "wpt" ? (h.p.mob ? " (MOB)" : " (waypoint)") : " (route)");
         extra = rb(ll);
         acts.push(["Go to", () => CN.post("/api/route/goto", { lat: h.p.lat, lon: h.p.lon, name: h.p.name })]);
@@ -363,7 +441,7 @@
       const box = $(".acts", pop);
       for (const [label, fn] of acts) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = label; b.onclick = async () => { Chart.closePop(); try { await fn(); } catch (e) { /* toast shown */ } }; box.appendChild(b); }
       const x = $(".acts", pop).appendChild(document.createElement("button")); x.className = "btn sm"; x.textContent = "✕"; x.onclick = Chart.closePop;
-      pop.hidden = false;
+      pop.hidden = false; if (after) after(pop);
       pop.style.left = clamp(sx + 14, 6, Chart.W - 262) + "px"; pop.style.top = clamp(sy - 20, 70, Math.max(70, Chart.H - pop.offsetHeight - 8)) + "px";
       Chart._popLL = ll; Chart.redraw();
     },
@@ -445,9 +523,9 @@
 
     renderLayers() {
       const el = Chart.layersEl; if (el.hidden) return;
-      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"]];
+      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"], ["tides", "Tide height"], ["currents", "Tidal currents"]];
       el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
-      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.redraw(); };
+      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.syncAttr(); Chart.refreshMarine(); Chart.redraw(); };
     },
 
     renderRoute() {
@@ -559,6 +637,38 @@
             c.fillStyle = p.m < safety ? "#ff3b3b" : (day ? "#0a2a5a" : "#cfe3ff"); c.fillText(txt, 0, 4); c.restore();
           }
           c.textAlign = "start";
+        }
+      }
+
+      // tidal currents: arrows pointing the way the water flows (thin = model grid, bold = predicted station)
+      if (opts.currents && z >= CUR_MINZ) {
+        const arrow = (m, bold) => {
+          const q = L(m.lat, m.lon), len = clamp(12 + m.kn * 20, 14, 60), col = curColor(m.kn), a = G.rad(m.dir);
+          c.save(); c.translate(q[0], q[1]); c.rotate(a);
+          c.globalAlpha = bold ? 1 : 0.7; c.lineCap = "round"; c.lineJoin = "round";
+          c.beginPath(); c.moveTo(0, len / 2); c.lineTo(0, -len / 2); c.moveTo(-6, -len / 2 + 9); c.lineTo(0, -len / 2); c.lineTo(6, -len / 2 + 9);
+          c.lineWidth = bold ? 6 : 4.5; c.strokeStyle = halo; c.stroke(); c.lineWidth = bold ? 3.2 : 2.2; c.strokeStyle = col; c.stroke(); c.restore(); c.globalAlpha = 1;
+          label(CN.fmt.speed(m.kn, 1) + (bold && z >= 11 && m.name ? "  " + m.name : ""), q[0] + 6 * Math.cos(rot), q[1] + 6 * Math.sin(rot), col);
+        };
+        for (const m of marine.cur.model) arrow(m, false);
+        for (const st of marine.cur.stations) arrow(st, true);
+      }
+
+      // tide stations: height now, rising/falling
+      if (opts.tides && z >= TIDE_MINZ) {
+        const now = Date.now();
+        for (const st of marine.tides) {
+          const q = L(st.lat, st.lon), ts = tideState(st, now);
+          c.beginPath(); c.arc(q[0], q[1], 7, 0, 7); c.fillStyle = "#2f8fff"; c.fill(); c.lineWidth = 2.5; c.strokeStyle = "#fff"; c.stroke();
+          if (z >= 9) {
+            const l1 = st.name, l2 = ts ? CN.fmt.depth(ts.h, 1) + " " + CN.fmt.depthU() + (ts.rising ? " ↑" : " ↓") : "---", l3 = ts ? (ts.next.high ? "HW " : "LW ") + hhmm(ts.next.t) : "";
+            c.save(); c.translate(q[0], q[1]); c.rotate(rot); c.font = "700 12px -apple-system, Segoe UI, sans-serif";
+            const w = Math.max(c.measureText(l1).width, c.measureText(l2).width + 6, c.measureText(l3).width) + 12;
+            c.fillStyle = day ? "rgba(255,255,255,.92)" : "rgba(8,20,36,.88)"; c.strokeStyle = "#2f8fff"; c.lineWidth = 1.5;
+            c.beginPath(); c.roundRect ? c.roundRect(12, -22, w, 44, 6) : c.rect(12, -22, w, 44); c.fill(); c.stroke();
+            c.fillStyle = day ? "#12324f" : "#cfe6ff"; c.fillText(l1, 18, -7); c.font = "700 14px ui-monospace,Menlo,monospace"; c.fillStyle = ts && ts.rising ? "#37d67a" : "#ffb020"; c.fillText(l2, 18, 8);
+            c.font = "600 11px -apple-system, Segoe UI, sans-serif"; c.fillStyle = day ? "#4a6580" : "#8fb0d0"; c.fillText(l3, 18, 20); c.restore();
+          }
         }
       }
 

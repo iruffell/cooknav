@@ -45,3 +45,10 @@
 .ch-legend i { filter:var(--map-filter); width:16px; height:10px; border:1px solid #0006; display:inline-block; }
 .ch-legend small { color:var(--dim); display:block; margin-top:3px; font-size:10px; }
 .ch-legend[hidden] { display:none; }
+
+/* tide / current legend and tide curve */
+.ch-legends{position:absolute;right:10px;bottom:26px;display:flex;gap:8px;align-items:flex-end;pointer-events:none}
+.ch-legends .ch-legend{position:static}
+.ch-mlegend hr{border:0;border-top:1px solid var(--line,#456);width:100%;margin:4px 0}
+.ch-mlegend small{color:var(--dim);font-size:10px}
+.tide-curve{width:100%;margin-top:6px;border-radius:6px;background:rgba(0,0,0,.18)}

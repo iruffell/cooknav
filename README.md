@@ -14,7 +14,7 @@ sensors while the boat is on the hard.
 
 ## Features
 
-* **Chart**: OpenSeaMap seamarks over OSM, optional **depth shading and contours** (Open Waters Seascape, toggle in Layers; tap the chart for the charted depth at that point) and **spot soundings** (numbers in your depth unit, shoals in red), north / course / heading up, track, routes, saved waypoints,
+* **Chart**: OpenSeaMap seamarks over OSM, optional **depth shading and contours** (Open Waters Seascape, toggle in Layers; tap the chart for the charted depth at that point) and **spot soundings** (numbers in your depth unit, shoals in red), **tide height** (predicted height, rising/falling and next HW/LW at tide stations; tap for a 24 h curve) and **tidal currents** (arrows by rate; Open Waters stations where they exist, otherwise Open-Meteo model grid; zoom in to see them), north / course / heading up, track, routes, saved waypoints,
   man-overboard, tap-to-select AIS targets (details panel, target list, CPA line), unit-aware data bar.
 * **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth
   (trace + shallow alarm), Boat (heel, pitch, rudder, environment).
