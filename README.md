@@ -18,6 +18,10 @@ sensors while the boat is on the hard.
   man-overboard, tap-to-select AIS targets (details panel, target list, CPA line), unit-aware data bar.
 * **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth
   (trace + shallow alarm), Boat (heel, pitch, rudder, environment).
+* **History** (MariaDB): the core logs position, speed, wind, depth, temperatures, attitude and every
+  event/alarm; the History page explores it with time-range presets or drag-to-zoom, a chart panel per
+  signal (min/max envelope, shared crosshair), a speed-coloured track map linked to the crosshair,
+  summary statistics (distance, max speed, wind, min depth), a day picker, event list and CSV export.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.
 * **Core**: NMEA 0183 over TCP in; BTW, DTW, XTE, ETA, VMG; AIS CPA/TCPA; track log; routes and
@@ -28,18 +32,26 @@ sensors while the boat is on the hard.
 ## Layout
 
 ```
-navigator/            core.py, run.sh, web/ (shell), modules/chart, modules/instruments
+navigator/            core.py, history.py, db.sh, run.sh, web/ (shell), modules/chart, modules/instruments, modules/history
 nmea2k_sim.py, ui.html   boat simulator and its UI
 fetch_charts.sh       downloads OpenSeaMap KAP chart bundles (for OpenCPN, not used by the app yet)
 ```
 
 ## Run
 
-Pure Python standard library (3.8+), nothing to install.
+Python 3.8+ standard library for the core; history logging adds PyMySQL (pure Python, installed into
+`navigator/vendor` by `run.sh`) and a MariaDB server (`brew install mariadb`, `apt install mariadb-server`).
+Without them everything else still works and the History page says why it is empty.
 
 ```bash
 cd navigator && ./run.sh      # simulator on :8080, Cook Navigator on http://localhost:8090/
 ```
+
+`run.sh` starts a private socket-only MariaDB instance for you (`navigator/db.sh start|stop|status|sql`, data in
+`navigator/data/mariadb`, database `cooknav`). Use your own server instead with `--db-host/--db-port/--db-user/--db-pass`.
+On a machine without root (e.g. the Pi): `apt-get download mariadb-server mariadb-server-core mariadb-client-core
+mariadb-common liburing2`, unpack with `dpkg -x` into a folder, and run `MDB_ROOT=<folder> ./db.sh run` (a systemd
+user unit works well). Options: `--db-interval S` (default 5), `--db-retain-days N` (default 365), `--no-history`.
 
 Point the core at a real NMEA 0183 TCP source instead:
 

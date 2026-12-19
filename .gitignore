@@ -8,3 +8,4 @@ nmea2k_config.json
 nmea2k_config.json.tmp
 # local screenshots
 opencpn*.png
+navigator/vendor/

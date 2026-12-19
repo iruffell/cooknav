@@ -33,8 +33,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import history
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -445,6 +446,8 @@ class Core:
         self.last_hist = 0.0
         self.started = time.time()
         self.marine = MarineData(args.ua)
+        self.history = history.History(args) if args.history else None
+        self.alarm_seen = set()
 
     # ---- sensor store
     def put(self, key, val):
@@ -460,6 +463,8 @@ class Core:
     def event(self, text, level="info"):
         self.event_id += 1
         self.events.append({"id": self.event_id, "t": time.time(), "text": text, "level": level})
+        if getattr(self, "history", None):
+            self.history.event(time.time(), level, text)
 
     # ---- NMEA 0183 ingest
     def feed(self, line):
@@ -934,6 +939,13 @@ class Core:
                     if len(self.track) > 20000:
                         del self.track[:2000]
                         self.track_rev += 1
+            if self.history:
+                self.history.offer(now, d)
+                ids = {a["id"] for a in alarms}
+                for a in alarms:       # log each alarm when it first appears
+                    if a["id"] not in self.alarm_seen:
+                        self.history.event(now, "alarm" if a["level"] == "danger" else "warn", a["text"])
+                self.alarm_seen = ids
             if now - self.last_hist >= 2.0:
                 self.last_hist = now
                 self.hist.append({"t": now, **{k: d[k] for k in ("sog", "stw", "depth", "tws", "twd", "awa", "aws")}})
@@ -1012,7 +1024,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         c, path = self.core, urlparse(self.path).path
-        q = dict(kv.split("=", 1) for kv in urlparse(self.path).query.split("&") if "=" in kv)
+        q = {k: unquote(v) for k, v in (kv.split("=", 1) for kv in urlparse(self.path).query.split("&") if "=" in kv)}
         if path in ("/", "/index.html"):
             self._file(os.path.join(WEB, "shell.html"))
         elif path.startswith("/static/"):
@@ -1037,6 +1049,29 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/history":
             with c.lock:
                 self._send(200, list(c.hist))
+        elif path == "/api/history/export" and c.history:
+            try:
+                self._send(200, c.history.export_csv(q), "text/csv")
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+            except OSError as e:
+                self._send(503, {"error": str(e)})
+        elif path.startswith("/api/history/"):
+            h = c.history
+            fn = {"status": "status", "series": "series", "track": "track", "stats": "stats", "events": "events_in",
+                  "days": "days"}.get(path[13:])
+            if not fn:
+                self._send(404, {"error": "not found"})
+            elif h is None:
+                self._send(200 if fn == "status" else 503, {"enabled": False, "connected": False, "fields": [],
+                                                            "error": "history logging is disabled (--no-history)"})
+            else:
+                try:
+                    self._send(200, getattr(h, fn)(q))
+                except ValueError as e:
+                    self._send(400, {"error": str(e)})
+                except OSError as e:
+                    self._send(503, {"error": str(e)})
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
         elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather", "/api/pressure"):
@@ -1157,6 +1192,15 @@ def main():
     ap.add_argument("--ua", default="CookNavigator/0.1 (personal chartplotter)",
                     help="User-Agent for Open Waters; their policy asks for app, version and a contact URL/email")
     ap.add_argument("--web", type=int, default=8090, help="UI port (default 8090)")
+    ap.add_argument("--no-history", dest="history", action="store_false", help="do not log to MariaDB")
+    ap.add_argument("--db-socket", default=os.path.join(Core.data_dir, "mariadb.sock"), help="MariaDB unix socket (see db.sh)")
+    ap.add_argument("--db-host", default="", help="MariaDB host (TCP) instead of the socket")
+    ap.add_argument("--db-port", type=int, default=3306)
+    ap.add_argument("--db-user", default="cooknav")
+    ap.add_argument("--db-pass", default="")
+    ap.add_argument("--db-name", default="cooknav")
+    ap.add_argument("--db-interval", type=int, default=5, metavar="S", help="seconds between logged samples (default 5)")
+    ap.add_argument("--db-retain-days", type=int, default=365, help="delete history older than this (0 = keep forever)")
     ap.add_argument("--data", default=Core.data_dir, help="directory for track/route/tile cache")
     args = ap.parse_args()
     Core.data_dir = os.path.abspath(args.data)
