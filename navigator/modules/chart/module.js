@@ -18,7 +18,7 @@
   // ---- persistent module state (survives switching screens)
   const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
   view.rot = 0;
-  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false }, LS.get("chart.opts", {}));
+  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false }, LS.get("chart.opts", {}));
   const tiles = new Map();
   let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
 
@@ -85,6 +85,34 @@
     }
     return t;
   }
+  // ---- spot soundings: Seascape vector tiles ('soundings' point layer), decoded by web/mvt.js
+  const SOUND_MAXZ = 15, soundTiles = new Map(), SUBFM = "₀₁₂₃₄₅";
+  function getSoundTile(z, x, y) {
+    const k = z + "/" + x + "/" + y; let t = soundTiles.get(k);
+    if (t) return t;
+    t = { ok: false, pts: [] }; soundTiles.set(k, t);
+    fetch("/tiles/soundings/" + k + ".png").then(r => r.ok ? r.arrayBuffer() : null).then(buf => {
+      if (buf) {
+        const r = window.decodeMvtPoints(buf, "soundings"), n = Math.pow(2, z), E = r.extent;
+        for (const p of r.points) {
+          if (p.x < 0 || p.y < 0 || p.x >= E || p.y >= E || p.props.depth_m === undefined) continue;   // skip neighbour buffer
+          const lon = (x + p.x / E) / n * 360 - 180, lat = G.deg(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + p.y / E) / n))));
+          t.pts.push({ lat, lon, m: p.props.depth_m, ft: p.props.depth_ft, fm: p.props.depth_fm, prime: !!p.props.prime });
+        }
+        t.pts.sort((a, b) => (b.prime - a.prime) || (a.m - b.m));   // shoals and prime soundings win label collisions
+      }
+      t.ok = true; Chart.redraw();
+    }).catch(() => { t.ok = true; });
+    if (soundTiles.size > 150) { let n = 0; for (const key of soundTiles.keys()) { soundTiles.delete(key); if (++n > 40) break; } }
+    return t;
+  }
+  function soundText(p) {
+    const u = CN.units.depth;
+    if (u === "ft") return String(p.ft);
+    if (u === "fm") return p.ft < 66 && p.ft % 6 ? Math.floor(p.ft / 6) + SUBFM[p.ft % 6] : String(p.fm);
+    return p.m < 21 ? p.m.toFixed(1) : String(Math.round(p.m));
+  }
+
   /** Charted depth in metres at a position from the loaded tiles: number, "drying", "land" or null (not available). */
   function depthAt(lat, lon) {
     for (let z = Math.min(Math.floor(view.zoom), DEPTH_MAXZ); z >= 4; z--) {
@@ -242,8 +270,8 @@
       Chart.refreshAis(s);
       if (opts.depth && Chart._legendKey !== depthBandsM(s.settings.depth_alarm_m).join() + CN.units.depth) Chart.syncLegend();
       const at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · ");
-      const akey = at + "|" + opts.depth;
-      if (akey !== Chart._attr) { Chart._attr = akey; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth ? " · Depth: © Open Waters Seascape" : "") + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
+      const akey = at + "|" + opts.depth + opts.soundings;
+      if (akey !== Chart._attr) { Chart._attr = akey; $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth || opts.soundings ? " · Depth: © Open Waters Seascape" : "") + (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : ""); }
       Chart.redraw();
     },
 
@@ -417,7 +445,7 @@
 
     renderLayers() {
       const el = Chart.layersEl; if (el.hidden) return;
-      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"]];
+      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"]];
       el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
       el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.redraw(); };
     },
@@ -506,6 +534,33 @@
       const css = getComputedStyle(document.body), mag = css.getPropertyValue("--magenta").trim() || "#f0f", acc = css.getPropertyValue("--acc").trim() || "#0af";
       const label = (txt, x, y, color) => { c.save(); c.translate(x, y); c.rotate(rot); c.font = "600 12px -apple-system, Segoe UI, sans-serif"; c.lineWidth = 3.5; c.strokeStyle = halo; c.strokeText(txt, 10, 4); c.fillStyle = color || fg; c.fillText(txt, 10, 4); c.restore(); };
       c.save(); c.translate(ax, ay); c.rotate(-rot);
+
+      // spot soundings (upright labels, thinned so they never overlap; shallow ones in red)
+      if (opts.soundings && z >= 11) {
+        const zs = Math.min(Math.floor(z + 1e-9), SOUND_MAXZ), n = Math.pow(2, zs), sc = Math.pow(2, z - zs), size = T * sc;
+        let minx = 1e12, miny = 1e12, maxx = -1e12, maxy = -1e12;
+        for (const [sx, sy] of [[0, 0], [W, 0], [0, H], [W, H]]) { const l = Chart.toLocal(sx, sy); minx = Math.min(minx, C[0] + l[0]); maxx = Math.max(maxx, C[0] + l[0]); miny = Math.min(miny, C[1] + l[1]); maxy = Math.max(maxy, C[1] + l[1]); }
+        const x0 = Math.floor(minx / size), x1 = Math.floor(maxx / size), y0 = Math.max(0, Math.floor(miny / size)), y1 = Math.min(n - 1, Math.floor(maxy / size));
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 36) {
+          const placed = [], cr = Math.cos(rot), sr = Math.sin(rot), safety = S ? S.settings.depth_alarm_m : 2, primeOnly = z < 12.5;
+          c.font = "600 11px -apple-system, Segoe UI, sans-serif"; c.textAlign = "center"; c.lineJoin = "round";
+          const tiles = [];
+          for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) { const t = getSoundTile(zs, ((tx % n) + n) % n, ty); if (t.ok) tiles.push(...t.pts); }
+          tiles.sort((a, b) => (b.prime - a.prime) || (a.m - b.m));
+          for (const p of tiles) {
+            if (primeOnly && !p.prime) continue;
+            const q = L(p.lat, p.lon), ox = q[0] * cr + q[1] * sr, oy = -q[0] * sr + q[1] * cr;   // screen offset from anchor
+            if (Math.abs(ox) > W / 2 + 20 || Math.abs(oy) > H) continue;
+            const txt = soundText(p), w = c.measureText(txt).width + 6;
+            if (placed.some(r => Math.abs(r[0] - ox) < (r[2] + w) / 2 + 22 && Math.abs(r[1] - oy) < 26)) continue;   // ~chartlike spacing
+            placed.push([ox, oy, w]);
+            c.save(); c.translate(q[0], q[1]); c.rotate(rot);
+            c.lineWidth = 3; c.strokeStyle = halo; c.strokeText(txt, 0, 4);
+            c.fillStyle = p.m < safety ? "#ff3b3b" : (day ? "#0a2a5a" : "#cfe3ff"); c.fillText(txt, 0, 4); c.restore();
+          }
+          c.textAlign = "start";
+        }
+      }
 
       // track
       if (opts.track && track.length > 1) {

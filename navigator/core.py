@@ -46,8 +46,10 @@ TILE_LAYERS = {
     "seamark": "https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png",
     # Open Waters Seascape bathymetry: Terrarium-encoded raster DEM (512 px WebP); see https://openwaters.io/charts/seascape/
     "depth": "https://tiles.openwaters.io/seascape/{z}/{x}/{y}.webp",
+    # Seascape vector tiles; the client reads the 'soundings' layer (spot depths)
+    "soundings": "https://tiles.openwaters.io/seascape/{z}/{x}/{y}.pbf",
 }
-TILE_CT = {"depth": "image/webp"}
+TILE_CT = {"depth": "image/webp", "soundings": "application/x-protobuf"}
 TILE_UA = "CookNavigator/0.1 (personal chartplotter; tile cache)"
 
 
