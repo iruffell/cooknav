@@ -115,8 +115,8 @@
   }
 
   // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
-  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, xRes: 4, fh: 0, wTime: "", xTime: "" };
-  const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8;
+  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, xRes: 4, iso: [], isoRes: 1, isoKey: "", isoAt: 0, fh: 0, wTime: "", xTime: "" };
+  const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8, ISO_MINZ = 6;
   const WIND_COL = kn => kn < 7 ? "#8ec5ff" : kn < 17 ? "#34c97a" : kn < 22 ? "#d6d63a" : kn < 28 ? "#ffb020" : kn < 34 ? "#ff5a4d" : "#e0309a";
   const WX = c => c == null ? ["❔", "—"] : c === 0 ? ["☀️", "Clear"] : c <= 2 ? ["🌤️", "Partly cloudy"] : c === 3 ? ["☁️", "Overcast"] : c <= 48 ? ["🌫️", "Fog"] : c <= 57 ? ["🌦️", "Drizzle"] : c <= 67 ? ["🌧️", "Rain"] : c <= 77 ? ["❄️", "Snow"] : c <= 82 ? ["🌦️", "Showers"] : c <= 86 ? ["🌨️", "Snow showers"] : ["⛈️", "Thunderstorm"];
   const visTxt = m => m == null ? "—" : m >= 18520 ? ">10 nm" : (m / 1852).toFixed(m < 9260 ? 1 : 0) + " nm";
@@ -317,17 +317,20 @@
       let la0 = Math.min(...c.map(p => p[0])), la1 = Math.max(...c.map(p => p[0])), lo0 = Math.min(...c.map(p => p[1])), lo1 = Math.max(...c.map(p => p[1]));
       const mla = (la1 - la0) * 0.08, mlo = (lo1 - lo0) * 0.08;
       const bb = [clamp(lo0 - mlo, -180, 180), clamp(la0 - mla, -90, 90), clamp(lo1 + mlo, -180, 180), clamp(la1 + mla, -90, 90)].map((v, i) => i < 2 ? Math.floor(v * 10) / 10 : Math.ceil(v * 10) / 10).join(",");
-      const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "") + (opts.waves && view.zoom >= WAVE_MINZ ? "w" : "") + ((opts.wind || opts.weather || opts.isobars) && view.zoom >= WX_MINZ ? "x" : "");
+      const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "") + (opts.waves && view.zoom >= WAVE_MINZ ? "w" : "") + ((opts.wind || opts.weather) && view.zoom >= WX_MINZ ? "x" : "") + (opts.isobars && view.zoom >= ISO_MINZ ? "i" : "");
       if (!want) return;
       const key = bb + "|" + want + "|" + marine.fh;
       if (key !== marine.want) { marine.want = key; marine.wantAt = fast ? now - 1000 : now; if (!fast) { setTimeout(() => Chart.refreshMarine(), 800); return; } }   // wait for the view to settle
       if (now - marine.wantAt < 700 || marine.busy) return;
-      const tag = k => (k === "waveKey" || k === "wxKey") ? bb + "|" + marine.fh : bb;
+      const lat0 = (la0 + la1) / 2, lon0 = (lo0 + lo1) / 2, hLat = Math.max((la1 - la0) / 2, 2), hLon = Math.max((lo1 - lo0) / 2, 3);
+      const ibb = [clamp(Math.floor(lon0 - hLon), -180, 180), clamp(Math.floor(lat0 - hLat), -90, 90), clamp(Math.ceil(lon0 + hLon), -180, 180), clamp(Math.ceil(lat0 + hLat), -90, 90)].join(",");   // isobars need a wide area
+      const tag = k => k === "isoKey" ? ibb + "|" + marine.fh : (k === "waveKey" || k === "wxKey") ? bb + "|" + marine.fh : bb;
       const need = (f, k, at) => f && !(marine.fail[k] && marine.fail[k][0] === tag(k) && now - marine.fail[k][1] < 60000) && (marine[k] !== tag(k) || now - marine[at] > 300000);
-      const go = (url, k, at, apply) => { const tg = tag(k); marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = tg; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [tg, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; if (k === "waveKey") marine.waves = []; if (k === "wxKey") marine.wx = []; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
+      const go = (url, k, at, apply) => { const tg = tag(k); marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = tg; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [tg, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; if (k === "waveKey") marine.waves = []; if (k === "wxKey") marine.wx = []; if (k === "isoKey") marine.iso = []; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
       if (need(want.includes("t"), "tideKey", "tideAt")) go("/api/tides?bbox=" + bb, "tideKey", "tideAt", d => { marine.tides = d.map(st => Object.assign(st, { ex: st.extremes.map(e => ({ t: Date.parse(e.t), h: e.h, high: e.high })) })); marine.credit = [...new Set(d.map(x => x.credit).filter(Boolean))].join(", "); });
       else if (need(want.includes("c"), "curKey", "curAt")) go("/api/currents?bbox=" + bb, "curKey", "curAt", d => { marine.cur = d; });
       else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb + "&t=" + marine.fh, "wxKey", "wxAt", d => { marine.wx = d.items; marine.xRes = d.res || 4; marine.xTime = d.time; Chart.syncTime(); });
+      else if (need(want.includes("i"), "isoKey", "isoAt")) go("/api/weather?bbox=" + ibb + "&t=" + marine.fh, "isoKey", "isoAt", d => { marine.iso = d.items; marine.isoRes = d.res || 1; if (!opts.wind && !opts.weather) marine.xTime = d.time; Chart.syncTime(); })
       else if (need(want.includes("w"), "waveKey", "waveAt")) go("/api/waves?bbox=" + bb + "&t=" + marine.fh, "waveKey", "waveAt", d => { marine.waves = d.items; marine.wTime = d.time; Chart.syncTime(); });
     },
 
@@ -706,10 +709,10 @@
       }
 
       // isobars: marching squares over the forecast pressure grid (1/4 degree), H/L at local extremes
-      if (opts.isobars && z >= WX_MINZ && marine.wx.length > 3) {
-        const R = marine.xRes, G4 = new Map(); let i0 = 1e9, i1 = -1e9, j0 = 1e9, j1 = -1e9;
-        for (const w of marine.wx) if (w.hpa != null) { const i = Math.round(w.lat * R - 0.5), j = Math.round(w.lon * R - 0.5); G4.set(i + "," + j, w.hpa); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
-        const gv = (i, j) => G4.get(i + "," + j), step = z < 9 ? 4 : 2, ll = (i, j) => [(i + 0.5) / R, (j + 0.5) / R];
+      if (opts.isobars && z >= ISO_MINZ && marine.iso.length > 3) {
+        const R = marine.isoRes, G4 = new Map(); let i0 = 1e9, i1 = -1e9, j0 = 1e9, j1 = -1e9;
+        for (const w of marine.iso) if (w.hpa != null) { const i = Math.round(w.lat * R - 0.5), j = Math.round(w.lon * R - 0.5); G4.set(i + "," + j, w.hpa); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+        const gv = (i, j) => G4.get(i + "," + j), step = z < 9 ? 4 : z < 10.5 ? 2 : 1, ll = (i, j) => [(i + 0.5) / R, (j + 0.5) / R];
         const col = day ? "#7a2a9a" : "#d79bff";
         c.save(); c.lineJoin = "round"; c.lineCap = "round"; c.font = "700 11px ui-monospace,Menlo,monospace"; c.textAlign = "center";
         const labels = [];
@@ -734,7 +737,8 @@
           segs.forEach(sg => { const a = L(sg[0][0], sg[0][1]), b = L(sg[1][0], sg[1][1]); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); });
           c.lineWidth = strong ? 4.5 : 3.6; c.strokeStyle = halo; c.globalAlpha = 0.55; c.stroke();
           c.lineWidth = strong ? 2.2 : 1.4; c.strokeStyle = col; c.globalAlpha = 0.95; c.stroke();
-          for (let k = 3; k < segs.length; k += 14) { const a = L(segs[k][0][0], segs[k][0][1]); labels.push([a[0], a[1], String(lv)]); }
+          let nv = 0;   // label the visible stretches of each line
+          for (let k = 0; k < segs.length; k++) { const a = L(segs[k][0][0], segs[k][0][1]); if (Math.hypot(a[0], a[1]) > Math.hypot(W, H) * 0.42) continue; if (nv++ % 9 === 4) labels.push([a[0], a[1], String(lv)]); }
         }
         c.globalAlpha = 1;
         for (const [x, y, t] of labels) { c.save(); c.translate(x, y); c.rotate(rot); const w2 = c.measureText(t).width + 6; c.fillStyle = day ? "rgba(255,255,255,.88)" : "rgba(8,20,36,.85)"; c.fillRect(-w2 / 2, -8, w2, 15); c.fillStyle = col; c.fillText(t, 0, 3); c.restore(); }
