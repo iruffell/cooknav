@@ -323,9 +323,9 @@ class Boat:
     def wind_true(self):
         t = self.t
         a = self.gust_ratio
-        gust = 1.0 + a * (0.6 * math.sin(t / 7.0) + 0.4 * math.sin(t / 2.3 + 1.0))
+        gust = 1.0 + 0.5 * a * (0.7 * math.sin(t / 19.0) + 0.3 * math.sin(t / 5.3 + 1.0))   # slow, gentle gusts
         tws = max(0.0, self.tws_mean * gust)
-        twd = self.twd_mean + 8.0 * math.sin(t / 53.0) + 3.0 * math.sin(t / 11.0)
+        twd = self.twd_mean + 6.0 * math.sin(t / 53.0) + 1.0 * math.sin(t / 17.0)
         return wrap360(twd), tws
 
     def step(self, dt):
@@ -348,10 +348,10 @@ class Boat:
                 tlat, tlon = self.pts[self.idx]
                 bearing, dist = bearing_dist(self.lat, self.lon, tlat, tlon)
             err = wrap180(bearing - self.heading)
-            target_rudder = clamp(err * 0.8, -25.0, 25.0)
+            target_rudder = clamp(err * 0.4, -25.0, 25.0)   # lower gain: no hunting about the course
             speed_cfg = self.store.cfg["speed_kn"]
             target_stw = speed_cfg if speed_cfg is not None else clamp(2.0 + 0.35 * tws, 2.0, 8.5)
-            target_stw = max(0.0, target_stw - abs(self.rudder) * 0.06)
+            target_stw = max(0.0, target_stw - abs(self.rudder) * 0.02)
             # slow down for the final approach in stop mode
             if self.mode == "stop" and self.idx == len(self.pts) - 1:
                 target_stw = min(target_stw, max(0.8, dist * 6.0))
@@ -394,7 +394,7 @@ class Boat:
         self.roll = side * min(25.0, self.aws * 0.5) + 3.0 * math.sin(t * 0.7)
         self.pitch = 1.5 * math.sin(t * 0.9 + 0.5)
         self.rpm = 1500 + self.stw * 140 + 20 * math.sin(t) if not self.arrived else 800
-        self.depth_m = max(1.0, 14.0 + 7.0 * math.sin(t / 90.0) + 0.6 * math.sin(t * 1.7) + self.tide_m)
+        self.depth_m = max(1.0, 14.0 + 7.0 * math.sin(t / 90.0) + 0.15 * math.sin(t * 1.7) + self.tide_m)
         self.water_temp_c = 14.5 + 0.2 * math.sin(t / 300.0)
         self.air_temp_c = 17.0 + 0.5 * math.sin(t / 200.0)
         self.pressure_hpa = 1013.0 + 3.0 * math.sin(t / 900.0)
