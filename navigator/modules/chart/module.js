@@ -19,7 +19,7 @@
   // ---- persistent module state (survives switching screens)
   const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
   view.rot = 0;
-  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false, tides: false, currents: false, waves: false, wind: false, weather: false }, LS.get("chart.opts", {}));
+  const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false, tides: false, currents: false, waves: false, wind: false, weather: false, isobars: false }, LS.get("chart.opts", {}));
   const tiles = new Map();
   let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
 
@@ -115,7 +115,7 @@
   }
 
   // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
-  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, fh: 0, wTime: "", xTime: "" };
+  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, xRes: 4, fh: 0, wTime: "", xTime: "" };
   const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8;
   const WIND_COL = kn => kn < 7 ? "#8ec5ff" : kn < 17 ? "#34c97a" : kn < 22 ? "#d6d63a" : kn < 28 ? "#ffb020" : kn < 34 ? "#ff5a4d" : "#e0309a";
   const WX = c => c == null ? ["❔", "—"] : c === 0 ? ["☀️", "Clear"] : c <= 2 ? ["🌤️", "Partly cloudy"] : c === 3 ? ["☁️", "Overcast"] : c <= 48 ? ["🌫️", "Fog"] : c <= 57 ? ["🌦️", "Drizzle"] : c <= 67 ? ["🌧️", "Rain"] : c <= 77 ? ["❄️", "Snow"] : c <= 82 ? ["🌦️", "Showers"] : c <= 86 ? ["🌨️", "Snow showers"] : ["⛈️", "Thunderstorm"];
@@ -280,7 +280,7 @@
     // forecast time slider (waves, wind, weather): hours from now, 0..72
     syncTime() {
       const el = $(".ch-time", Chart.host); if (!el) return;
-      const on = opts.waves || opts.wind || opts.weather; el.hidden = !on; if (!on) return;
+      const on = opts.waves || opts.wind || opts.weather || opts.isobars; el.hidden = !on; if (!on) return;
       const iso = (opts.waves && !opts.wind && !opts.weather ? marine.wTime : marine.xTime) || marine.xTime || marine.wTime;
       const t = iso ? new Date(iso + ":00Z") : new Date(Date.now() + marine.fh * 3600e3);
       $(".ch-t-r", el).value = marine.fh;
@@ -293,10 +293,10 @@
     },
 
     syncAttr() {
-      const at = Chart._ais_at || "", akey = at + "|" + opts.depth + opts.soundings + opts.tides + opts.currents + opts.waves + opts.wind + opts.weather + marine.credit;
+      const at = Chart._ais_at || "", akey = at + "|" + opts.depth + opts.soundings + opts.tides + opts.currents + opts.waves + opts.wind + opts.weather + opts.isobars + marine.credit;
       if (akey === Chart._attr) return; Chart._attr = akey;
       $(".ch-attr", Chart.host).textContent = "© OpenStreetMap contributors · © OpenSeaMap" + (opts.depth || opts.soundings ? " · Depth: © Open Waters Seascape" : "") +
-        (opts.tides ? " · Tides: Open Waters" + (marine.credit ? " / " + marine.credit : "") : "") + (opts.currents ? " · Currents: Open-Meteo.com, Open Waters" : "") + (opts.waves ? " · Waves: Open-Meteo.com (model)" : "") + (opts.wind || opts.weather ? " · Weather: Open-Meteo.com" : "") +
+        (opts.tides ? " · Tides: Open Waters" + (marine.credit ? " / " + marine.credit : "") : "") + (opts.currents ? " · Currents: Open-Meteo.com, Open Waters" : "") + (opts.waves ? " · Waves: Open-Meteo.com (model)" : "") + (opts.wind || opts.weather || opts.isobars ? " · Weather: Open-Meteo.com" : "") +
         (at ? " · AIS: " + at.replace(/https?:\/\//g, "") : "");
     },
 
@@ -312,12 +312,12 @@
 
     // fetch tide/current data for the visible area (debounced; the core caches upstream requests)
     refreshMarine(fast) {
-      if (!Chart._mounted || !Chart.W || (!opts.tides && !opts.currents && !opts.waves && !opts.wind && !opts.weather)) return;
+      if (!Chart._mounted || !Chart.W || (!opts.tides && !opts.currents && !opts.waves && !opts.wind && !opts.weather && !opts.isobars)) return;
       const c = [[0, 0], [Chart.W, 0], [0, Chart.H], [Chart.W, Chart.H]].map(p => Chart.screenToLatLon(p[0], p[1]));
       let la0 = Math.min(...c.map(p => p[0])), la1 = Math.max(...c.map(p => p[0])), lo0 = Math.min(...c.map(p => p[1])), lo1 = Math.max(...c.map(p => p[1]));
       const mla = (la1 - la0) * 0.08, mlo = (lo1 - lo0) * 0.08;
       const bb = [clamp(lo0 - mlo, -180, 180), clamp(la0 - mla, -90, 90), clamp(lo1 + mlo, -180, 180), clamp(la1 + mla, -90, 90)].map((v, i) => i < 2 ? Math.floor(v * 10) / 10 : Math.ceil(v * 10) / 10).join(",");
-      const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "") + (opts.waves && view.zoom >= WAVE_MINZ ? "w" : "") + ((opts.wind || opts.weather) && view.zoom >= WX_MINZ ? "x" : "");
+      const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "") + (opts.waves && view.zoom >= WAVE_MINZ ? "w" : "") + ((opts.wind || opts.weather || opts.isobars) && view.zoom >= WX_MINZ ? "x" : "");
       if (!want) return;
       const key = bb + "|" + want + "|" + marine.fh;
       if (key !== marine.want) { marine.want = key; marine.wantAt = fast ? now - 1000 : now; if (!fast) { setTimeout(() => Chart.refreshMarine(), 800); return; } }   // wait for the view to settle
@@ -327,7 +327,7 @@
       const go = (url, k, at, apply) => { const tg = tag(k); marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = tg; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [tg, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; if (k === "waveKey") marine.waves = []; if (k === "wxKey") marine.wx = []; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
       if (need(want.includes("t"), "tideKey", "tideAt")) go("/api/tides?bbox=" + bb, "tideKey", "tideAt", d => { marine.tides = d.map(st => Object.assign(st, { ex: st.extremes.map(e => ({ t: Date.parse(e.t), h: e.h, high: e.high })) })); marine.credit = [...new Set(d.map(x => x.credit).filter(Boolean))].join(", "); });
       else if (need(want.includes("c"), "curKey", "curAt")) go("/api/currents?bbox=" + bb, "curKey", "curAt", d => { marine.cur = d; });
-      else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb + "&t=" + marine.fh, "wxKey", "wxAt", d => { marine.wx = d.items; marine.xTime = d.time; Chart.syncTime(); });
+      else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb + "&t=" + marine.fh, "wxKey", "wxAt", d => { marine.wx = d.items; marine.xRes = d.res || 4; marine.xTime = d.time; Chart.syncTime(); });
       else if (need(want.includes("w"), "waveKey", "waveAt")) go("/api/waves?bbox=" + bb + "&t=" + marine.fh, "waveKey", "waveAt", d => { marine.waves = d.items; marine.wTime = d.time; Chart.syncTime(); });
     },
 
@@ -574,7 +574,7 @@
 
     renderLayers() {
       const el = Chart.layersEl; if (el.hidden) return;
-      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"], ["tides", "Tide height"], ["currents", "Tidal currents"], ["waves", "Wave height / sea state"], ["wind", "Wind barbs (forecast)"], ["weather", "Weather (forecast)"]];
+      const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"], ["tides", "Tide height"], ["currents", "Tidal currents"], ["waves", "Wave height / sea state"], ["wind", "Wind barbs (forecast)"], ["weather", "Weather (forecast)"], ["isobars", "Isobars (forecast)"]];
       el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
       el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.syncAttr(); Chart.syncTime(); Chart.refreshMarine(); Chart.redraw(); };
     },
@@ -705,11 +705,56 @@
         for (const st of marine.cur.stations) arrow(st, true);
       }
 
+      // isobars: marching squares over the forecast pressure grid (1/4 degree), H/L at local extremes
+      if (opts.isobars && z >= WX_MINZ && marine.wx.length > 3) {
+        const R = marine.xRes, G4 = new Map(); let i0 = 1e9, i1 = -1e9, j0 = 1e9, j1 = -1e9;
+        for (const w of marine.wx) if (w.hpa != null) { const i = Math.round(w.lat * R - 0.5), j = Math.round(w.lon * R - 0.5); G4.set(i + "," + j, w.hpa); i0 = Math.min(i0, i); i1 = Math.max(i1, i); j0 = Math.min(j0, j); j1 = Math.max(j1, j); }
+        const gv = (i, j) => G4.get(i + "," + j), step = z < 9 ? 4 : 2, ll = (i, j) => [(i + 0.5) / R, (j + 0.5) / R];
+        const col = day ? "#7a2a9a" : "#d79bff";
+        c.save(); c.lineJoin = "round"; c.lineCap = "round"; c.font = "700 11px ui-monospace,Menlo,monospace"; c.textAlign = "center";
+        const labels = [];
+        let lo = 1e9, hi = -1e9; for (const v of G4.values()) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        for (let lv = Math.ceil(lo / step) * step; lv <= hi; lv += step) {
+          const segs = [];
+          const cross = (a, b, va, vb) => { const f = (lv - va) / (vb - va); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
+          for (let i = i0; i < i1; i++) for (let j = j0; j < j1; j++) {
+            const v00 = gv(i, j), v01 = gv(i, j + 1), v11 = gv(i + 1, j + 1), v10 = gv(i + 1, j);
+            if (v00 == null || v01 == null || v11 == null || v10 == null) continue;
+            const p00 = ll(i, j), p01 = ll(i, j + 1), p11 = ll(i + 1, j + 1), p10 = ll(i + 1, j);
+            const pts = [];   // edge crossings: bottom, right, top, left
+            if ((v00 < lv) !== (v01 < lv)) pts.push(cross(p00, p01, v00, v01));
+            if ((v01 < lv) !== (v11 < lv)) pts.push(cross(p01, p11, v01, v11));
+            if ((v11 < lv) !== (v10 < lv)) pts.push(cross(p11, p10, v11, v10));
+            if ((v10 < lv) !== (v00 < lv)) pts.push(cross(p10, p00, v10, v00));
+            if (pts.length === 2) segs.push([pts[0], pts[1]]); else if (pts.length === 4) { segs.push([pts[0], pts[1]], [pts[2], pts[3]]); }
+          }
+          if (!segs.length) continue;
+          const strong = lv % 20 === 0;
+          c.beginPath();
+          segs.forEach(sg => { const a = L(sg[0][0], sg[0][1]), b = L(sg[1][0], sg[1][1]); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); });
+          c.lineWidth = strong ? 4.5 : 3.6; c.strokeStyle = halo; c.globalAlpha = 0.55; c.stroke();
+          c.lineWidth = strong ? 2.2 : 1.4; c.strokeStyle = col; c.globalAlpha = 0.95; c.stroke();
+          for (let k = 3; k < segs.length; k += 14) { const a = L(segs[k][0][0], segs[k][0][1]); labels.push([a[0], a[1], String(lv)]); }
+        }
+        c.globalAlpha = 1;
+        for (const [x, y, t] of labels) { c.save(); c.translate(x, y); c.rotate(rot); const w2 = c.measureText(t).width + 6; c.fillStyle = day ? "rgba(255,255,255,.88)" : "rgba(8,20,36,.85)"; c.fillRect(-w2 / 2, -8, w2, 15); c.fillStyle = col; c.fillText(t, 0, 3); c.restore(); }
+        // pressure centres: local extremes against all 8 neighbours, kept away from the grid edge
+        for (const [key, v] of G4) {
+          const [i, j] = key.split(",").map(Number); let isH = true, isL = true, n = 0;
+          for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) { if (!di && !dj) continue; const o = gv(i + di, j + dj); if (o == null) { n = -99; continue; } n++; if (o >= v) isH = false; if (o <= v) isL = false; }
+          if (n < 8 || (!isH && !isL)) continue;
+          const q = L(...ll(i, j)); c.save(); c.translate(q[0], q[1]); c.rotate(rot);
+          c.font = "800 26px -apple-system, Segoe UI, sans-serif"; c.lineWidth = 4; c.strokeStyle = halo; c.fillStyle = isH ? "#3fa7ff" : "#ff5a5a"; c.strokeText(isH ? "H" : "L", 0, 4); c.fillText(isH ? "H" : "L", 0, 4);
+          c.font = "700 11px ui-monospace,Menlo,monospace"; c.lineWidth = 3; c.strokeText(String(Math.round(v)), 0, 20); c.fillStyle = col; c.fillText(String(Math.round(v)), 0, 20); c.restore();
+        }
+        c.restore();
+      }
+
       // wind barbs and weather pills from the forecast grid (shown over land too, like a weather chart)
       if ((opts.wind || opts.weather) && z >= WX_MINZ) {
-        const thin = z < 9.6 ? (z < 8.6 ? 4 : 2) : 1;   // thin the grid when zoomed out so symbols don't pile up
+        const thin = Math.max(1, Math.round((z < 9.6 ? (z < 8.6 ? 4 : 2) : 1) * marine.xRes / 4));   // thin the grid when zoomed out so symbols don't pile up
         for (const w of marine.wx) {
-          if (thin > 1 && (Math.floor(w.lat * 4) % thin || Math.floor(w.lon * 4) % thin)) continue;
+          if (thin > 1 && (Math.floor(w.lat * marine.xRes) % thin || Math.floor(w.lon * marine.xRes) % thin)) continue;
           const q = L(w.lat, w.lon), col = WIND_COL(w.kn);
           if (opts.wind) {
             c.save(); c.translate(q[0], q[1]); c.rotate(G.rad(w.dir)); c.lineCap = "round"; c.lineJoin = "round";

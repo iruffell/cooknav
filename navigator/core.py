@@ -171,7 +171,7 @@ class MarineData:
         self.cur_samples = {}     # station id -> (ts, sample)
         self.grid = {}            # (i, j) -> (ts, sample or None)
         self.wgrid = {}           # wave grid, 1/6 degree cells
-        self.xgrid = {}           # weather grid, 1/4 degree cells
+        self.xgrid = {4: {}, 2: {}}   # weather grids: 1/4 degree, or 1/2 degree for wide views
         self.sem = threading.Semaphore(4)
 
     def _get(self, url, timeout=20):
@@ -345,6 +345,11 @@ class MarineData:
     def _fc(self, q, url, store, res, fields, ttl, build):
         qs = q.split("&t=")
         bb = self._bbox(qs[0])
+        if isinstance(res, tuple):   # (fine, coarse): use the fine grid unless the view is too wide for it
+            fine, coarse = res
+            n = (int(bb[3] * fine) - int(bb[1] * fine) + 2) * (int(bb[2] * fine) - int(bb[0] * fine) + 2)
+            res = fine if n <= 200 else coarse
+            store = store[res]
         try:
             hrs = max(0, min(self.FORECAST_H - 1, int(qs[1]))) if len(qs) > 1 else 0
         except ValueError:
@@ -357,14 +362,14 @@ class MarineData:
                 continue
             i = self._at(h, hrs)
             when = h["time"][i]
-            v = build(c, h, i)
+            v = build(c, h, i, res)
             if v:
                 out.append(v)
-        return {"time": when, "items": out}
+        return {"time": when, "items": out, "res": res}
 
     def waves(self, q):
         """Open-Meteo wave model, 1/6 degree grid: height, period, direction (coming FROM), swell.  q = bbox[&t=hours]"""
-        def build(c, h, i):
+        def build(c, h, i, res):
             g = lambda k: (h.get(k) or [None] * (i + 1))[i]
             if g("wave_height") is None:
                 return None
@@ -376,14 +381,14 @@ class MarineData:
 
     def weather(self, q):
         """Open-Meteo forecast, 1/4 degree grid: wind (kn), gusts, pressure, temperature, cloud, rain, visibility."""
-        def build(c, h, i):
+        def build(c, h, i, res):
             g = lambda k: (h.get(k) or [None] * (i + 1))[i]
             if g("wind_speed_10m") is None:
                 return None
-            return {"lat": (c[0] + 0.5) / 4, "lon": (c[1] + 0.5) / 4, "kn": g("wind_speed_10m"), "dir": g("wind_direction_10m"),
+            return {"lat": (c[0] + 0.5) / res, "lon": (c[1] + 0.5) / res, "kn": g("wind_speed_10m"), "dir": g("wind_direction_10m"),
                     "gust": g("wind_gusts_10m"), "hpa": g("pressure_msl"), "t": g("temperature_2m"), "cloud": g("cloud_cover"),
                     "rain": g("precipitation"), "vis": g("visibility"), "code": g("weather_code")}
-        return self._fc(q, "https://api.open-meteo.com/v1/forecast", self.xgrid, 4, "wind_speed_10m,wind_direction_10m,"
+        return self._fc(q, "https://api.open-meteo.com/v1/forecast", self.xgrid, (4, 2), "wind_speed_10m,wind_direction_10m,"
                         "wind_gusts_10m,pressure_msl,temperature_2m,cloud_cover,precipitation,visibility,weather_code", 1800, build)
 
 
