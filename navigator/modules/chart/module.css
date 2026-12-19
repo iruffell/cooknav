@@ -52,3 +52,11 @@
 .ch-mlegend hr{border:0;border-top:1px solid var(--line,#456);width:100%;margin:4px 0}
 .ch-mlegend small{color:var(--dim);font-size:10px}
 .tide-curve{width:100%;margin-top:6px;border-radius:6px;background:rgba(0,0,0,.18)}
+
+/* forecast time slider */
+.ch-time{position:absolute;left:42%;transform:translateX(-50%);bottom:30px;display:flex;align-items:center;gap:8px;padding:6px 10px;background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:10px;font:12px var(--mono);z-index:5}
+.ch-time[hidden]{display:none}
+.ch-time input{width:min(24vw,260px);accent-color:var(--acc)}
+.ch-time button{background:var(--panel2,#1b2a3a);color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit;cursor:pointer}
+.ch-time button:disabled{opacity:.4}
+.ch-t-l{min-width:130px;text-align:right}

@@ -115,7 +115,7 @@
   }
 
   // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
-  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0 };
+  const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, fh: 0, wTime: "", xTime: "" };
   const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8;
   const WIND_COL = kn => kn < 7 ? "#8ec5ff" : kn < 17 ? "#34c97a" : kn < 22 ? "#d6d63a" : kn < 28 ? "#ffb020" : kn < 34 ? "#ff5a4d" : "#e0309a";
   const WX = c => c == null ? ["❔", "—"] : c === 0 ? ["☀️", "Clear"] : c <= 2 ? ["🌤️", "Partly cloudy"] : c === 3 ? ["☁️", "Overcast"] : c <= 48 ? ["🌫️", "Fog"] : c <= 57 ? ["🌦️", "Drizzle"] : c <= 67 ? ["🌧️", "Rain"] : c <= 77 ? ["❄️", "Snow"] : c <= 82 ? ["🌦️", "Showers"] : c <= 86 ? ["🌨️", "Snow showers"] : ["⛈️", "Thunderstorm"];
@@ -196,6 +196,7 @@
         <div class="ch-panel ch-ais" hidden></div>
         <div class="ch-panel ch-tgt" hidden></div>
         <div class="ch-panel ch-pop" hidden></div>
+        <div class="ch-time" hidden><button class="ch-t-now" title="Now">Now</button><button class="ch-t-m" title="-3 h">−3h</button><input class="ch-t-r" type="range" min="0" max="72" step="1" value="0"><button class="ch-t-p" title="+3 h">+3h</button><span class="ch-t-l">Now</span></div>
         <div class="ch-legends"><div class="ch-mlegend ch-legend" hidden></div><div class="ch-legend ch-dlegend" hidden></div></div>
         <div class="ch-nopos" hidden>NO POSITION</div>
         <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
@@ -236,7 +237,13 @@
           else { b.classList.remove("arm"); b.textContent = "MOB"; CN.post("/api/mob").catch(() => {}); }
         }
       };
-      Chart.syncCtl(); Chart.syncLegend();
+      { const tb = $(".ch-time", Chart.host);
+        $(".ch-t-r", tb).oninput = e => Chart.setForecast(+e.target.value);
+        $(".ch-t-now", tb).onclick = () => Chart.setForecast(0);
+        $(".ch-t-m", tb).onclick = () => Chart.setForecast(marine.fh - 3);
+        $(".ch-t-p", tb).onclick = () => Chart.setForecast(marine.fh + 3);
+        tb.addEventListener("pointerdown", e => e.stopPropagation()); }
+      Chart.syncCtl(); Chart.syncLegend(); Chart.syncTime();
       Chart.bindPointer(Chart.oc);
       Chart.ro = new ResizeObserver(() => Chart.resize()); Chart.ro.observe(host);
       Chart.unTheme = CN.onState((s, kind) => { if (kind) Chart.redraw(); });
@@ -261,13 +268,28 @@
     },
 
     syncLegend() {
-      Chart.syncMarineLegend();
+      Chart.syncMarineLegend(); Chart.syncTime();
       const el = $(".ch-dlegend", Chart.host); if (!el) return;
       el.hidden = !opts.depth; if (!opts.depth) return;
       const th = depthBandsM(CN.state ? CN.state.settings.depth_alarm_m : 2), f = v => CN.fmt.depth(v, CN.units.depth === "m" ? (v < 1 ? 1 : 0) : 0), u = CN.fmt.depthU(), cols = BANDS.map(b => `rgba(${b[1]},${Math.max(b[0], 0.5)})`);
       const lbl = ["< " + f(th[0]), f(th[0]) + "–" + f(th[1]), f(th[1]) + "–" + f(th[2]), f(th[2]) + "–" + f(th[3]), f(th[3]) + "–" + f(th[4]), "> " + f(th[4])];
       el.innerHTML = `<b>Depth (${u})</b>` + lbl.map((l, i) => `<div><i style="background:${cols[i]}"></i>${l}</div>`).join("") + `<small>approximate · not for navigation</small>`;
       Chart._legendKey = th.join() + CN.units.depth;
+    },
+
+    // forecast time slider (waves, wind, weather): hours from now, 0..72
+    syncTime() {
+      const el = $(".ch-time", Chart.host); if (!el) return;
+      const on = opts.waves || opts.wind || opts.weather; el.hidden = !on; if (!on) return;
+      const iso = (opts.waves && !opts.wind && !opts.weather ? marine.wTime : marine.xTime) || marine.xTime || marine.wTime;
+      const t = iso ? new Date(iso + ":00Z") : new Date(Date.now() + marine.fh * 3600e3);
+      $(".ch-t-r", el).value = marine.fh;
+      $(".ch-t-l", el).textContent = (marine.fh ? "+" + marine.fh + " h · " : "Now · ") + t.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+      $(".ch-t-now", el).disabled = !marine.fh;
+    },
+    setForecast(h) {
+      marine.fh = clamp(Math.round(h), 0, 72); Chart.syncTime();
+      clearTimeout(Chart._fcT); Chart._fcT = setTimeout(() => Chart.refreshMarine(true), 150);
     },
 
     syncAttr() {
@@ -289,7 +311,7 @@
     },
 
     // fetch tide/current data for the visible area (debounced; the core caches upstream requests)
-    refreshMarine() {
+    refreshMarine(fast) {
       if (!Chart._mounted || !Chart.W || (!opts.tides && !opts.currents && !opts.waves && !opts.wind && !opts.weather)) return;
       const c = [[0, 0], [Chart.W, 0], [0, Chart.H], [Chart.W, Chart.H]].map(p => Chart.screenToLatLon(p[0], p[1]));
       let la0 = Math.min(...c.map(p => p[0])), la1 = Math.max(...c.map(p => p[0])), lo0 = Math.min(...c.map(p => p[1])), lo1 = Math.max(...c.map(p => p[1]));
@@ -297,15 +319,16 @@
       const bb = [clamp(lo0 - mlo, -180, 180), clamp(la0 - mla, -90, 90), clamp(lo1 + mlo, -180, 180), clamp(la1 + mla, -90, 90)].map((v, i) => i < 2 ? Math.floor(v * 10) / 10 : Math.ceil(v * 10) / 10).join(",");
       const now = Date.now(), want = (opts.tides && view.zoom >= TIDE_MINZ ? "t" : "") + (opts.currents && view.zoom >= CUR_MINZ ? "c" : "") + (opts.waves && view.zoom >= WAVE_MINZ ? "w" : "") + ((opts.wind || opts.weather) && view.zoom >= WX_MINZ ? "x" : "");
       if (!want) return;
-      const key = bb + "|" + want;
-      if (key !== marine.want) { marine.want = key; marine.wantAt = now; setTimeout(() => Chart.refreshMarine(), 800); return; }   // wait for the view to settle
+      const key = bb + "|" + want + "|" + marine.fh;
+      if (key !== marine.want) { marine.want = key; marine.wantAt = fast ? now - 1000 : now; if (!fast) { setTimeout(() => Chart.refreshMarine(), 800); return; } }   // wait for the view to settle
       if (now - marine.wantAt < 700 || marine.busy) return;
-      const need = (f, k, at) => f && !(marine.fail[k] && marine.fail[k][0] === bb && now - marine.fail[k][1] < 60000) && (marine[k] !== bb || now - marine[at] > 300000);
-      const go = (url, k, at, apply) => { marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = bb; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [bb, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; if (k === "waveKey") marine.waves = []; if (k === "wxKey") marine.wx = []; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
+      const tag = k => (k === "waveKey" || k === "wxKey") ? bb + "|" + marine.fh : bb;
+      const need = (f, k, at) => f && !(marine.fail[k] && marine.fail[k][0] === tag(k) && now - marine.fail[k][1] < 60000) && (marine[k] !== tag(k) || now - marine[at] > 300000);
+      const go = (url, k, at, apply) => { const tg = tag(k); marine.busy = true; CN.get(url).then(d => { apply(d); marine[k] = tg; marine[at] = Date.now(); Chart.syncAttr && Chart.syncAttr(); Chart.redraw(); }).catch(() => { marine.fail[k] = [tg, Date.now()]; if (k === "curKey") marine.cur = { stations: [], model: [] }; if (k === "waveKey") marine.waves = []; if (k === "wxKey") marine.wx = []; Chart.redraw(); }).finally(() => { marine.busy = false; setTimeout(() => Chart.refreshMarine(), 50); }); };
       if (need(want.includes("t"), "tideKey", "tideAt")) go("/api/tides?bbox=" + bb, "tideKey", "tideAt", d => { marine.tides = d.map(st => Object.assign(st, { ex: st.extremes.map(e => ({ t: Date.parse(e.t), h: e.h, high: e.high })) })); marine.credit = [...new Set(d.map(x => x.credit).filter(Boolean))].join(", "); });
       else if (need(want.includes("c"), "curKey", "curAt")) go("/api/currents?bbox=" + bb, "curKey", "curAt", d => { marine.cur = d; });
-      else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb, "wxKey", "wxAt", d => { marine.wx = d; });
-      else if (need(want.includes("w"), "waveKey", "waveAt")) go("/api/waves?bbox=" + bb, "waveKey", "waveAt", d => { marine.waves = d; });
+      else if (need(want.includes("x"), "wxKey", "wxAt")) go("/api/weather?bbox=" + bb + "&t=" + marine.fh, "wxKey", "wxAt", d => { marine.wx = d.items; marine.xTime = d.time; Chart.syncTime(); });
+      else if (need(want.includes("w"), "waveKey", "waveAt")) go("/api/waves?bbox=" + bb + "&t=" + marine.fh, "waveKey", "waveAt", d => { marine.waves = d.items; marine.wTime = d.time; Chart.syncTime(); });
     },
 
     tidePopup(st) {
@@ -553,7 +576,7 @@
       const el = Chart.layersEl; if (el.hidden) return;
       const rows = [["osm", "Chart base (OpenStreetMap)"], ["seamark", "Seamarks (OpenSeaMap)"], ["track", "Track"], ["route", "Route & waypoints"], ["ais", "AIS targets"], ["depth", "Depth shading & contours"], ["soundings", "Depth soundings"], ["tides", "Tide height"], ["currents", "Tidal currents"], ["waves", "Wave height / sea state"], ["wind", "Wind barbs (forecast)"], ["weather", "Weather (forecast)"]];
       el.innerHTML = rows.map(([k, t]) => `<label><input type="checkbox" data-k="${k}" ${opts[k] ? "checked" : ""}> ${t}</label>`).join("");
-      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.syncAttr(); Chart.refreshMarine(); Chart.redraw(); };
+      el.onchange = e => { opts[e.target.dataset.k] = e.target.checked; LS.set("chart.opts", opts); Chart.syncLegend(); Chart.syncAttr(); Chart.syncTime(); Chart.refreshMarine(); Chart.redraw(); };
     },
 
     renderRoute() {

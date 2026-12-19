@@ -23,6 +23,7 @@ AIS sources: Open Waters (https://openwaters.io/ais/, anonymous, polled) and opt
 import argparse
 import collections
 import datetime
+import calendar
 import http.client
 import json
 import math
@@ -308,70 +309,82 @@ class MarineData:
         model = [self.grid[c][1] for c in cells if c in self.grid and self.grid[c][1]]
         return {"stations": stations, "model": model}
 
-    def waves(self, q):
-        """Open-Meteo wave model on a 1/6 degree grid: significant height, period, direction (coming FROM), swell."""
-        minlon, minlat, maxlon, maxlat = self._bbox(q)
+    FORECAST_H = 73   # hours of forecast kept per cell (now .. +72 h)
+
+    def _fc_grid(self, url, store, res, fields, bb, ttl):
+        """Hourly Open-Meteo forecast for every 1/res degree cell in bb, cached per cell.  Returns the cell keys."""
+        minlon, minlat, maxlon, maxlat = bb
         cells, now = [], time.time()
-        for i in range(int(math.floor(minlat * 6)), int(math.floor(maxlat * 6)) + 1):
-            for j in range(int(math.floor(minlon * 6)), int(math.floor(maxlon * 6)) + 1):
+        for i in range(int(math.floor(minlat * res)), int(math.floor(maxlat * res)) + 1):
+            for j in range(int(math.floor(minlon * res)), int(math.floor(maxlon * res)) + 1):
                 cells.append((i, j))
         if len(cells) > 200:
-            raise ValueError("area too large for the wave grid; zoom in")
-        todo = [c for c in cells if c not in self.wgrid or now - self.wgrid[c][0] > 1800]
-        fields = "wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,wind_wave_height"
-        for k in range(0, len(todo), 40):
-            chunk = todo[k:k + 40]
-            la = ",".join("%.4f" % ((i + 0.5) / 6) for i, _ in chunk)
-            lo = ",".join("%.4f" % ((j + 0.5) / 6) for _, j in chunk)
+            raise ValueError("area too large for the forecast grid; zoom in")
+        todo = [c for c in cells if c not in store or now - store[c][0] > ttl]
+        for k in range(0, len(todo), 25):
+            chunk = todo[k:k + 25]
+            la = ",".join("%.4f" % ((i + 0.5) / res) for i, _ in chunk)
+            lo = ",".join("%.4f" % ((j + 0.5) / res) for _, j in chunk)
             try:
-                d = self._get("%s?latitude=%s&longitude=%s&current=%s&timezone=UTC" % (self.OM, la, lo, fields))
+                d = self._get("%s?latitude=%s&longitude=%s&hourly=%s&forecast_hours=%d&wind_speed_unit=kn&timezone=UTC"
+                              % (url, la, lo, fields, self.FORECAST_H))
             except (OSError, ValueError):
                 break
             for c, r in zip(chunk, d if isinstance(d, list) else [d]):
-                cur = r.get("current") or {}
-                h = cur.get("wave_height")
-                if h is None:
-                    self.wgrid[c] = (now, None)
-                    continue
-                self.wgrid[c] = (now, {"lat": (c[0] + 0.5) / 6, "lon": (c[1] + 0.5) / 6, "hs": h, "dir": cur.get("wave_direction"),
-                                       "tp": cur.get("wave_period"), "sw": cur.get("swell_wave_height"),
-                                       "swdir": cur.get("swell_wave_direction"), "swtp": cur.get("swell_wave_period"),
-                                       "ww": cur.get("wind_wave_height")})
-        return [self.wgrid[c][1] for c in cells if c in self.wgrid and self.wgrid[c][1]]
+                h = r.get("hourly") or {}
+                store[c] = (now, h if h.get("time") else None)
+        return cells
 
+    @staticmethod
+    def _at(h, t):
+        """Index of the forecast hour t hours from now in a cell's hourly block."""
+        t0 = calendar.timegm(time.strptime(h["time"][0], "%Y-%m-%dT%H:%M"))
+        idx = int(round((time.time() - t0) / 3600.0)) + t
+        return max(0, min(len(h["time"]) - 1, idx))
+
+    def _fc(self, q, url, store, res, fields, ttl, build):
+        qs = q.split("&t=")
+        bb = self._bbox(qs[0])
+        try:
+            hrs = max(0, min(self.FORECAST_H - 1, int(qs[1]))) if len(qs) > 1 else 0
+        except ValueError:
+            hrs = 0
+        cells = self._fc_grid(url, store, res, fields, bb, ttl)
+        out, when = [], None
+        for c in cells:
+            h = store.get(c, (0, None))[1]
+            if not h:
+                continue
+            i = self._at(h, hrs)
+            when = h["time"][i]
+            v = build(c, h, i)
+            if v:
+                out.append(v)
+        return {"time": when, "items": out}
+
+    def waves(self, q):
+        """Open-Meteo wave model, 1/6 degree grid: height, period, direction (coming FROM), swell.  q = bbox[&t=hours]"""
+        def build(c, h, i):
+            g = lambda k: (h.get(k) or [None] * (i + 1))[i]
+            if g("wave_height") is None:
+                return None
+            return {"lat": (c[0] + 0.5) / 6, "lon": (c[1] + 0.5) / 6, "hs": g("wave_height"), "dir": g("wave_direction"),
+                    "tp": g("wave_period"), "sw": g("swell_wave_height"), "swdir": g("swell_wave_direction"),
+                    "swtp": g("swell_wave_period"), "ww": g("wind_wave_height")}
+        return self._fc(q, self.OM, self.wgrid, 6, "wave_height,wave_direction,wave_period,swell_wave_height,"
+                        "swell_wave_direction,swell_wave_period,wind_wave_height", 1800, build)
 
     def weather(self, q):
-        """Open-Meteo forecast on a 1/4 degree grid: wind (kn), gusts, pressure, temperature, cloud, rain, visibility."""
-        minlon, minlat, maxlon, maxlat = self._bbox(q)
-        cells, now = [], time.time()
-        for i in range(int(math.floor(minlat * 4)), int(math.floor(maxlat * 4)) + 1):
-            for j in range(int(math.floor(minlon * 4)), int(math.floor(maxlon * 4)) + 1):
-                cells.append((i, j))
-        if len(cells) > 200:
-            raise ValueError("area too large for the weather grid; zoom in")
-        todo = [c for c in cells if c not in self.xgrid or now - self.xgrid[c][0] > 900]
-        fields = ("wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,temperature_2m,cloud_cover,"
-                  "precipitation,visibility,weather_code")
-        for k in range(0, len(todo), 40):
-            chunk = todo[k:k + 40]
-            la = ",".join("%.4f" % ((i + 0.5) / 4) for i, _ in chunk)
-            lo = ",".join("%.4f" % ((j + 0.5) / 4) for _, j in chunk)
-            try:
-                d = self._get("https://api.open-meteo.com/v1/forecast?latitude=%s&longitude=%s&current=%s"
-                              "&wind_speed_unit=kn&timezone=UTC" % (la, lo, fields))
-            except (OSError, ValueError):
-                break
-            for c, r in zip(chunk, d if isinstance(d, list) else [d]):
-                cur = r.get("current") or {}
-                if cur.get("wind_speed_10m") is None:
-                    self.xgrid[c] = (now, None)
-                    continue
-                self.xgrid[c] = (now, {"lat": (c[0] + 0.5) / 4, "lon": (c[1] + 0.5) / 4, "kn": cur.get("wind_speed_10m"),
-                                       "dir": cur.get("wind_direction_10m"), "gust": cur.get("wind_gusts_10m"),
-                                       "hpa": cur.get("pressure_msl"), "t": cur.get("temperature_2m"),
-                                       "cloud": cur.get("cloud_cover"), "rain": cur.get("precipitation"),
-                                       "vis": cur.get("visibility"), "code": cur.get("weather_code")})
-        return [self.xgrid[c][1] for c in cells if c in self.xgrid and self.xgrid[c][1]]
+        """Open-Meteo forecast, 1/4 degree grid: wind (kn), gusts, pressure, temperature, cloud, rain, visibility."""
+        def build(c, h, i):
+            g = lambda k: (h.get(k) or [None] * (i + 1))[i]
+            if g("wind_speed_10m") is None:
+                return None
+            return {"lat": (c[0] + 0.5) / 4, "lon": (c[1] + 0.5) / 4, "kn": g("wind_speed_10m"), "dir": g("wind_direction_10m"),
+                    "gust": g("wind_gusts_10m"), "hpa": g("pressure_msl"), "t": g("temperature_2m"), "cloud": g("cloud_cover"),
+                    "rain": g("precipitation"), "vis": g("visibility"), "code": g("weather_code")}
+        return self._fc(q, "https://api.open-meteo.com/v1/forecast", self.xgrid, 4, "wind_speed_10m,wind_direction_10m,"
+                        "wind_gusts_10m,pressure_msl,temperature_2m,cloud_cover,precipitation,visibility,weather_code", 1800, build)
 
 
 # --------------------------------------------------------------------------- core
@@ -1015,7 +1028,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather"):
             try:
                 fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves, "/api/weather": c.marine.weather}[path]
-                self._send(200, fn(q.get("bbox", "").replace("%2C", ",")))
+                self._send(200, fn(q.get("bbox", "").replace("%2C", ",") + ("&t=" + q["t"] if q.get("t") else "")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
             except OSError as e:
