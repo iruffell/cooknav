@@ -169,6 +169,7 @@ class MarineData:
         self.extremes = {}        # station id -> (ts, record)
         self.cur_samples = {}     # station id -> (ts, sample)
         self.grid = {}            # (i, j) -> (ts, sample or None)
+        self.wgrid = {}           # wave grid, 1/6 degree cells
         self.sem = threading.Semaphore(4)
 
     def _get(self, url, timeout=20):
@@ -305,6 +306,37 @@ class MarineData:
                                       "dir": dr} if v is not None and dr is not None else None)
         model = [self.grid[c][1] for c in cells if c in self.grid and self.grid[c][1]]
         return {"stations": stations, "model": model}
+
+    def waves(self, q):
+        """Open-Meteo wave model on a 1/6 degree grid: significant height, period, direction (coming FROM), swell."""
+        minlon, minlat, maxlon, maxlat = self._bbox(q)
+        cells, now = [], time.time()
+        for i in range(int(math.floor(minlat * 6)), int(math.floor(maxlat * 6)) + 1):
+            for j in range(int(math.floor(minlon * 6)), int(math.floor(maxlon * 6)) + 1):
+                cells.append((i, j))
+        if len(cells) > 200:
+            raise ValueError("area too large for the wave grid; zoom in")
+        todo = [c for c in cells if c not in self.wgrid or now - self.wgrid[c][0] > 1800]
+        fields = "wave_height,wave_direction,wave_period,swell_wave_height,swell_wave_direction,swell_wave_period,wind_wave_height"
+        for k in range(0, len(todo), 40):
+            chunk = todo[k:k + 40]
+            la = ",".join("%.4f" % ((i + 0.5) / 6) for i, _ in chunk)
+            lo = ",".join("%.4f" % ((j + 0.5) / 6) for _, j in chunk)
+            try:
+                d = self._get("%s?latitude=%s&longitude=%s&current=%s&timezone=UTC" % (self.OM, la, lo, fields))
+            except (OSError, ValueError):
+                break
+            for c, r in zip(chunk, d if isinstance(d, list) else [d]):
+                cur = r.get("current") or {}
+                h = cur.get("wave_height")
+                if h is None:
+                    self.wgrid[c] = (now, None)
+                    continue
+                self.wgrid[c] = (now, {"lat": (c[0] + 0.5) / 6, "lon": (c[1] + 0.5) / 6, "hs": h, "dir": cur.get("wave_direction"),
+                                       "tp": cur.get("wave_period"), "sw": cur.get("swell_wave_height"),
+                                       "swdir": cur.get("swell_wave_direction"), "swtp": cur.get("swell_wave_period"),
+                                       "ww": cur.get("wind_wave_height")})
+        return [self.wgrid[c][1] for c in cells if c in self.wgrid and self.wgrid[c][1]]
 
 
 # --------------------------------------------------------------------------- core
@@ -945,9 +977,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, list(c.hist))
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
-        elif path in ("/api/tides", "/api/currents"):
+        elif path in ("/api/tides", "/api/currents", "/api/waves"):
             try:
-                fn = c.marine.tides if path == "/api/tides" else c.marine.currents
+                fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves}[path]
                 self._send(200, fn(q.get("bbox", "").replace("%2C", ",")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
