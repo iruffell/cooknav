@@ -32,6 +32,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import polar as polarlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KN = 0.514444          # m/s per knot
@@ -281,6 +282,9 @@ class Boat:
         self.cur_kn, self.cur_to = t[3], t[4]
         self.tide_m = t[5]
         self.gust_ratio = t[2]
+        self.polar, self._polar_mt = polarlib.load_active()
+        self._polar_chk = 0.0
+        self.tack_s, self.last_tack, self.mode_sail = 1, -999.0, "direct"
         self.apply_route(reset=True)
 
     # ---- route handling
@@ -291,6 +295,7 @@ class Boat:
         if reset or not hasattr(self, "lat"):
             self.lat, self.lon = pts[0]
             self.idx, self.dir, self.arrived = 1, 1, len(pts) < 2
+            self.leg_from = (self.lat, self.lon)
             self.heading = bearing_dist(*pts[0], *pts[1])[0] if len(pts) > 1 else 0.0
             self.stw = 0.0 if self.arrived else 3.0
             self.rudder = 0.0
@@ -304,6 +309,8 @@ class Boat:
         self.update_derived(0.0)
 
     def _advance(self):
+        self.leg_from = (self.lat, self.lon)
+        self.mode_sail = "direct"
         n = len(self.pts)
         if self.mode == "loop":
             self.idx = (self.idx + 1) % n
@@ -328,6 +335,57 @@ class Boat:
         twd = self.twd_mean + 6.0 * math.sin(t / 53.0) + 1.0 * math.sin(t / 17.0)
         return wrap360(twd), tws
 
+    # ---- sailing: polar speed and tacking / gybing
+    def _xte(self, bearing_leg, tlat, tlon):
+        """Signed cross-track distance (nm) of the boat from the leg line; + = right of the line."""
+        b0, d0 = bearing_dist(*self.leg_from, self.lat, self.lon)
+        return d0 * math.sin(rad(b0 - bearing_leg))
+
+    def plan_heading(self, bearing, dist, twd, tws):
+        """Heading to steer and the polar boat speed.  Sails straight at the mark when it can lay it; when the mark is
+        too close to the wind (or too far downwind) it beats / runs on alternate tacks inside a corridor around the
+        leg and tacks (gybes) at its edges."""
+        now = self.t
+        if now - self._polar_chk > 3.0:                    # pick up a polar chosen in the navigator settings
+            self._polar_chk = now
+            mt = polarlib.active_mtime()
+            if mt != self._polar_mt:
+                self.polar, self._polar_mt = polarlib.load_active()
+        pol = self.polar
+        if pol is None or self.store.cfg["speed_kn"] is not None:
+            self.mode_sail = "direct"
+            return bearing, None
+        eff = 0.95 + 0.02 * math.sin(self.t / 140.0)       # a crew is never perfectly on the polar
+        b = pol.best(max(tws, 0.5))
+        up_a, dn_a = b["up"][0], b["down"][0]
+        rel = wrap180(bearing - self.twd_mean)             # mark bearing relative to the wind (0 = dead upwind)
+        arel = abs(rel)
+        m = self.mode_sail
+        if m == "direct":
+            m = "beat" if arel < up_a - 1.0 else "run" if arel > dn_a + 1.0 else "direct"
+        elif m == "beat" and arel > up_a + 4.0:
+            m = "direct"
+        elif m == "run" and arel < dn_a - 4.0:
+            m = "direct"
+        if m != self.mode_sail:
+            self.mode_sail = m
+            if m != "direct":
+                self.tack_s = 1 if rel > 0 else -1         # start on the tack that points nearest the mark
+        if m == "direct":
+            return bearing, pol.speed(tws, wrap180(twd - self.heading)) * eff
+        a = up_a if m == "beat" else dn_a
+        leg_len = bearing_dist(*self.leg_from, *self.pts[self.idx])[1]
+        half = max(0.12, 0.16 * leg_len)                   # corridor half-width, nm
+        lb = bearing_dist(*self.leg_from, *self.pts[self.idx])[0]
+        xt = self._xte(lb, 0, 0)
+        hdg = wrap360(twd + (self.tack_s * a if m == "beat" else 180.0 - self.tack_s * (180.0 - a)))
+        drift = math.sin(rad(hdg - lb))                    # + = this tack moves us right of the line
+        if now - self.last_tack > 45.0 and ((drift > 0 and xt > half) or (drift < 0 and xt < -half)):
+            self.tack_s = -self.tack_s
+            self.last_tack = now
+            hdg = wrap360(twd + (self.tack_s * a if m == "beat" else 180.0 - self.tack_s * (180.0 - a)))
+        return hdg, pol.speed(tws, wrap180(twd - self.heading)) * eff
+
     def step(self, dt):
         self.t += dt
         k = min(1.0, dt / 30.0)
@@ -347,19 +405,25 @@ class Boat:
                 self._advance()
                 tlat, tlon = self.pts[self.idx]
                 bearing, dist = bearing_dist(self.lat, self.lon, tlat, tlon)
-            err = wrap180(bearing - self.heading)
-            target_rudder = clamp(err * 0.4, -25.0, 25.0)   # lower gain: no hunting about the course
             speed_cfg = self.store.cfg["speed_kn"]
-            target_stw = speed_cfg if speed_cfg is not None else clamp(2.0 + 0.35 * tws, 2.0, 8.5)
+            hdg_t, polar_v = self.plan_heading(bearing, dist, twd, tws)
+            err = wrap180(hdg_t - self.heading)
+            target_rudder = clamp(err * 0.4, -25.0, 25.0)   # lower gain: no hunting about the course
+            if speed_cfg is not None:                       # fixed speed = motoring: no sailing, no tacking
+                target_stw = speed_cfg
+            elif polar_v is not None:                       # sailing: the polar speed at the current wind angle
+                target_stw = polar_v
+            else:
+                target_stw = clamp(2.0 + 0.35 * tws, 2.0, 8.5)
             target_stw = max(0.0, target_stw - abs(self.rudder) * 0.02)
             # slow down for the final approach in stop mode
-            if self.mode == "stop" and self.idx == len(self.pts) - 1:
+            if self.mode == "stop" and self.idx == len(self.pts) - 1 and (polar_v is None or dist < 0.12):
                 target_stw = min(target_stw, max(0.8, dist * 6.0))
         else:
             target_rudder, target_stw = 0.0, 0.0
         self.rudder += (target_rudder - self.rudder) * min(1.0, dt / 1.5)
         self.heading = wrap360(self.heading + self.rudder * 0.5 * (self.stw / 6.0) * dt)
-        self.stw += (target_stw - self.stw) * min(1.0, dt / 4.0)
+        self.stw += (target_stw - self.stw) * min(1.0, dt / 5.0)
         if self.arrived and self.stw < 0.05:
             self.stw = 0.0
         self.update_derived(dt)

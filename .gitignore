@@ -9,3 +9,6 @@ nmea2k_config.json.tmp
 # local screenshots
 opencpn*.png
 navigator/vendor/
+# downloaded boat polars (the bundled First 40.7 is kept)
+polars/*
+!polars/first-407.csv

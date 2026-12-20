@@ -130,6 +130,10 @@
       "<div>Distance</div>" + seg("dist", [["nm", "nm"], ["km", "km"], ["mi", "mi"]]) +
       "<div>Temperature</div>" + seg("temp", [["C", "°C"], ["F", "°F"]]) +
       "<h4>Instruments</h4><div>Speed / wind damping (s, 0 = off)</div>" + num("damping_s", 1) +
+      "<h4>Boat polar</h4><div class='polar-box'><div id='pol-cur' class='muted'>loading…</div>" +
+      "<div class='pol-find'><input id='pol-q' type='search' placeholder='Find a boat, e.g. First 40, Bavaria, J/109' autocomplete='off'>" +
+      "<button class='btn sm' id='pol-go'>Search</button></div><div id='pol-res'></div>" +
+      "<div class='muted sm'>Polars from boatpolars.com (ORC certificate data). The simulator sails to the selected polar.</div></div>" +
       "<h4>Alarms (0 = off)</h4>" +
       "<div>Shallow water (m)</div>" + num("depth_alarm_m", 0.5) +
       "<div>Cross-track error (nm)</div>" + num("xte_alarm_nm", 0.05) +
@@ -145,6 +149,29 @@
       s.querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
       CN.listeners.forEach(f => f(CN.state, "units"));
     });
+    const esc = t => String(t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const showPolar = () => fetch("/api/polar", { cache: "no-store" }).then(r => r.json()).then(p => {
+      $("#pol-cur", d).innerHTML = p.name ? "Active: <b>" + esc(p.name) + "</b> · " + p.twss.length + " wind speeds · <a href='/api/polar/csv' download='" + esc(p.slug || "polar") + ".csv'>Download CSV</a>" : "No polar loaded";
+    }).catch(() => { $("#pol-cur", d).textContent = "No polar loaded"; });
+    showPolar();
+    const res = $("#pol-res", d);
+    const search = () => {
+      res.textContent = "Searching…";
+      fetch("/api/polar/search?q=" + encodeURIComponent($("#pol-q", d).value), { cache: "no-store" }).then(r => r.json()).then(list => {
+        if (!Array.isArray(list)) throw new Error(list.error || "failed");
+        res.innerHTML = list.length ? list.map(b => "<button class='btn sm pol-item' data-slug='" + esc(b.slug) + "'><b>" + esc(b.name) + "</b> <span class='muted'>" + b.loa + " m " + esc(b.type) + "</span></button>").join("") : "<div class='muted'>No boats found</div>";
+      }).catch(e => { res.textContent = "Lookup failed: " + e.message; });
+    };
+    $("#pol-go", d).onclick = search;
+    $("#pol-q", d).onkeydown = e => { if (e.key === "Enter") search(); };
+    res.onclick = e => {
+      const b = e.target.closest(".pol-item"); if (!b) return;
+      res.textContent = "Downloading polar…";
+      fetch("/api/polar/select", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: b.dataset.slug }) })
+        .then(r => r.json().then(j => { if (!r.ok) throw new Error(j.error); return j; }))
+        .then(j => { res.textContent = "Polar set to " + j.name; showPolar(); })
+        .catch(err => { res.textContent = "Failed: " + err.message; });
+    };
     d.querySelectorAll("[data-set]").forEach(i => i.onchange = () => CN.post("/api/settings", { [i.dataset.set]: i.value }));
     $("#set-close", d).onclick = () => d.close();
     $("#set-track", d).onclick = () => { if (confirm("Clear the recorded track and trip log?")) CN.post("/api/track/clear"); };

@@ -33,7 +33,10 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # shared polar.py in the repo root
 import history
+import polar as polarlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
@@ -423,6 +426,7 @@ class Core:
                       (("settings", self.DEFAULT_SETTINGS), ("route", {"name": "", "points": [], "active": 0}),
                        ("waypoints", []), ("track", {"pts": [], "trip_nm": 0.0}))}
         self.settings = dict(self.DEFAULT_SETTINGS, **self._file["settings"].load())
+        self.polar, self._polar_mt = polarlib.load_active()
         r = self._file["route"].load()
         self.route = {"name": r.get("name", ""), "points": r.get("points", []), "active": r.get("active", 0)}
         self.origin = None                            # (lat, lon) start of the active leg
@@ -843,6 +847,17 @@ class Core:
                     self.settings[k] = v
             self._file["settings"].save(self.settings)
 
+    def api_polar_select(self, body):
+        """Look the boat up on boatpolars.com, store its polar CSV and make it the active polar (the simulator follows)."""
+        try:
+            pol = polarlib.fetch_boat(str(body.get("slug", "")))
+        except OSError as e:
+            raise ValueError("boatpolars.com: %s" % e)
+        polarlib.set_active(pol)
+        self.polar, self._polar_mt = polarlib.load_active()
+        self.event("Boat polar set to %s" % pol.name)
+        return {"name": pol.name}
+
     def api_track_clear(self, body=None):
         with self.lock:
             self.track, self.trip_nm = [], 0.0
@@ -978,9 +993,12 @@ class Core:
                 self.last_hist = now
                 self.hist.append({"t": now, **{k: d[k] for k in ("sog", "stw", "depth", "tws", "twd", "awa", "aws")}})
             n = self.src["nmea0183"]
+            if polarlib.active_mtime() != self._polar_mt:
+                self.polar, self._polar_mt = polarlib.load_active()
+            pc = self.polar.compare(d["tws"], d["twa"], d["stw"]) if self.polar else None
             snap = {
                 "t": now, "d": d, "nav": nav, "alarms": alarms, "ais": ais, "events": list(self.events),
-                "trip_nm": self.trip_nm, "settings": self.settings,
+                "trip_nm": self.trip_nm, "settings": self.settings, "polar": pc,
                 "rev": {"route": self.route_rev, "wpt": self.wpt_rev, "track": self.track_rev},
                 "src": {"nmea0183": {"connected": n["connected"], "host": n["host"], "sentences": n["sentences"],
                                       "age": round(now - n["last"], 1) if n["last"] else None},
@@ -1100,6 +1118,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(400, {"error": str(e)})
                 except OSError as e:
                     self._send(503, {"error": str(e)})
+        elif path.startswith("/api/polar"):
+            self._polar(path, q)
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
         elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather", "/api/pressure"):
@@ -1112,6 +1132,27 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, {"error": "upstream: %s" % e})
         else:
             self._send(404, {"error": "not found"})
+
+    def _polar(self, path, q):
+        p = self.core.polar
+        try:
+            if path == "/api/polar/search":
+                self._send(200, polarlib.search(q.get("q", "")))
+            elif p is None:
+                self._send(404, {"error": "no polar loaded"})
+            elif path == "/api/polar":
+                self._send(200, p.to_json())
+            elif path == "/api/polar/csv":
+                self._send(200, p.to_csv().encode(), "text/csv; charset=utf-8")
+            elif path == "/api/polar/curves":
+                ws = [float(x) for x in q.get("tws", "").split(",") if x][:12]
+                self._send(200, {"%g" % w: p.curve(w) for w in ws})
+            else:
+                self._send(404, {"error": "not found"})
+        except ValueError as e:
+            self._send(400, {"error": str(e)})
+        except OSError as e:
+            self._send(502, {"error": "boatpolars.com: %s" % e})
 
     def _modules(self):
         out = []
@@ -1188,7 +1229,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/route/remove": "api_route_remove", "/api/route/active": "api_route_active",
             "/api/route/clear": "api_route_clear", "/api/waypoints": "api_wpt_add",
             "/api/waypoints/delete": "api_wpt_delete", "/api/mob": "api_mob", "/api/settings": "api_settings",
-            "/api/track/clear": "api_track_clear"}
+            "/api/track/clear": "api_track_clear", "/api/polar/select": "api_polar_select"}
 
     def do_POST(self):
         path = urlparse(self.path).path

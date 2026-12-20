@@ -22,6 +22,12 @@ sensors while the boat is on the hard.
   event/alarm; the History page explores it with time-range presets or drag-to-zoom, a chart panel per
   signal (min/max envelope, shared crosshair), a speed-coloured track map linked to the crosshair,
   summary statistics (distance, max speed, wind, min depth), a day picker, event list and CSV export.
+* **Polar** page: the boat's polar diagram for the current true wind, with the live speed plotted against the target
+  (optimal) speed, performance %, VMG against the best VMG, best beat/run angles and a 5 minute speed-vs-target history.
+  Settings → *Boat polar* looks boats up on boatpolars.com (ORC certificate data), downloads the polar as CSV
+  (`polars/<boat>.csv`, also at `/api/polar/csv`) and makes it the active polar. The simulator follows it: it sails to
+  the polar speed, beats upwind by tacking inside a corridor around the leg, and gybes on deep downwind legs
+  (a fixed speed set in the simulator UI means motoring: straight line, no tacking).
 * **Damping**: speeds and wind are exponentially smoothed in the core (default 4 s, set in Settings, 0 = off) so noisy sensors read steadily.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.
@@ -33,7 +39,8 @@ sensors while the boat is on the hard.
 ## Layout
 
 ```
-navigator/            core.py, history.py, db.sh, run.sh, web/ (shell), modules/chart, modules/instruments, modules/history
+polar.py, polars/     shared polar maths + CSVs (default First 40.7)
+navigator/            core.py, history.py, db.sh, run.sh, web/ (shell), modules/chart, modules/instruments, modules/history, modules/polar
 nmea2k_sim.py, ui.html   boat simulator and its UI
 fetch_charts.sh       downloads OpenSeaMap KAP chart bundles (for OpenCPN, not used by the app yet)
 ```
