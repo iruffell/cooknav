@@ -178,9 +178,11 @@
 
     mount(host) {
       Chart._mounted = true;
+      Chart._windSet = false;
       host.innerHTML = `<div class="ch-root">
         <canvas class="ch-tiles"></canvas><canvas class="ch-over"></canvas>
         <div class="ch-bar"></div>
+        <div class="ch-wind" title="Wind: apparent (white) and true (blue)"><svg viewBox="0 0 400 400"></svg><div class="cw-t"><div><b>AWS</b><span class="cw-aws">---</span><i class="cw-awa"></i></div><div class="cw-true"><b>TWS</b><span class="cw-tws">---</span><i class="cw-twa"></i></div></div></div>
         <div class="ch-ctl">
           <button class="btn icon" data-a="zin" title="Zoom in">＋</button>
           <button class="btn icon" data-a="zout" title="Zoom out">－</button>
@@ -222,6 +224,7 @@
       ];
       Chart.bar = defs.map(([label, fn]) => ({ t: CN.tile(label), fn }));
       Chart.bar.forEach(b => q(".ch-bar").appendChild(b.t.el));
+      Chart.buildWind(q(".ch-wind svg"));
 
       Chart.ctl.onclick = e => {
         const b = e.target.closest("button"); if (!b) return;
@@ -363,8 +366,32 @@
     async loadRoute() { try { route = await CN.get("/api/route"); Chart.renderRoute(); Chart.redraw(); } catch (e) { /* ignore */ } },
     async loadWpts() { try { wpts = await CN.get("/api/waypoints"); Chart.redraw(); } catch (e) { /* ignore */ } },
 
+    // compact wind dial (same look as the Instruments wind page): apparent wind white, true wind blue
+    buildWind(svg) {
+      const NS = "http://www.w3.org/2000/svg", add = (n, a, p) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); (p || svg).appendChild(e); return e; };
+      const arc = (a0, a1, col) => { const p = a => [200 + 172 * Math.sin(G.rad(a)), 200 - 172 * Math.cos(G.rad(a))]; const [x0, y0] = p(a0), [x1, y1] = p(a1);
+        add("path", { d: `M${x0} ${y0} A172 172 0 0 1 ${x1} ${y1}`, fill: "none", stroke: col, "stroke-width": 14, opacity: 0.85 }); };
+      arc(-150, -30, "#e03a3a"); arc(30, 150, "#2ec36a");
+      add("circle", { cx: 200, cy: 200, r: 160, fill: "color-mix(in srgb, var(--panel) 88%, transparent)", stroke: "var(--line)", "stroke-width": 3 });
+      for (let a = 0; a < 360; a += 30) { const x = Math.sin(G.rad(a)), y = -Math.cos(G.rad(a));
+        add("line", { x1: 200 + x * 138, y1: 200 + y * 138, x2: 200 + x * 160, y2: 200 + y * 160, stroke: "var(--dim)", "stroke-width": 5 }); }
+      add("path", { d: "M200 120 C232 150 236 230 228 290 L172 290 C164 230 168 150 200 120Z", fill: "var(--panel2)", stroke: "var(--dim)", "stroke-width": 4 });
+      Chart._tw = add("g", {}); add("path", { d: "M200 30 L222 124 L200 108 L178 124Z", fill: "var(--acc)", stroke: "#000", "stroke-width": 2 }, Chart._tw);
+      Chart._aw = add("g", {}); add("path", { d: "M200 50 L218 192 L200 176 L182 192Z", fill: "var(--val)", stroke: "#000", "stroke-width": 2 }, Chart._aw);
+      add("circle", { cx: 200, cy: 200, r: 10, fill: "var(--bg)", stroke: "var(--dim)", "stroke-width": 3 });
+    },
+    updateWind(d) {
+      const F = CN.fmt, h = Chart.host, w = $(".ch-wind", h); if (!w) return;
+      if (d.awa !== null) Chart._aw.setAttribute("transform", `rotate(${d.awa} 200 200)`); Chart._aw.style.opacity = d.awa === null ? 0.2 : 1;
+      if (d.twa !== null) Chart._tw.setAttribute("transform", `rotate(${d.twa} 200 200)`); Chart._tw.style.opacity = d.twa === null ? 0.2 : 1;
+      $(".cw-aws", w).textContent = F.windSpeed(d.aws); $(".cw-awa", w).textContent = d.awa === null ? "" : F.rel(d.awa) + "°";
+      $(".cw-tws", w).textContent = F.windSpeed(d.tws); $(".cw-twa", w).textContent = d.twa === null ? "" : F.rel(d.twa) + "°";
+      const u = F.speedU(); w.querySelectorAll("b").forEach((b, i) => b.textContent = (i ? "TWS " : "AWS ") + u);
+    },
+
     update(s) {
       const d = s.d;
+      Chart.updateWind(d);
       for (const b of Chart.bar) { const [v, u, sub, st] = b.fn(s); b.t.set(v, u, sub, st); }
       if (s.rev.route !== revSeen.route) { revSeen.route = s.rev.route; Chart.loadRoute(); }
       if (s.rev.wpt !== revSeen.wpt) { revSeen.wpt = s.rev.wpt; Chart.loadWpts(); }

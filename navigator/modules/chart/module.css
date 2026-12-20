@@ -60,3 +60,12 @@
 .ch-time button{background:var(--panel2,#1b2a3a);color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:inherit;cursor:pointer}
 .ch-time button:disabled{opacity:.4}
 .ch-t-l{min-width:130px;text-align:right}
+
+/* compact wind display, top centre under the instrument bar */
+.ch-wind { position:absolute; left:50%; top:68px; transform:translateX(-50%); display:flex; align-items:center; gap:8px; padding:4px 10px 4px 4px; border-radius:50px 12px 12px 50px; background:color-mix(in srgb, var(--panel) 80%, transparent); border:1px solid var(--line); pointer-events:none; z-index:3; }
+.ch-wind svg { width:84px; height:84px; flex:none; }
+.ch-wind .cw-t { display:flex; flex-direction:column; gap:2px; font:700 15px var(--mono); color:var(--val); min-width:92px; }
+.ch-wind .cw-t b { font:700 10px var(--font); color:var(--dim); letter-spacing:.5px; margin-right:6px; }
+.ch-wind .cw-t i { font-style:normal; font-size:11px; color:var(--dim); margin-left:6px; }
+.ch-wind .cw-true span { color:var(--acc); }
+@media (max-width:700px) { .ch-wind svg { width:64px; height:64px; } .ch-wind { top:66px; } }
