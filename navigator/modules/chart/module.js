@@ -257,8 +257,7 @@
         ["TWD", s => [CN.fmt.ang(s.d.twd), "°T", s.d.tws === null ? "" : "TWS " + CN.fmt.windSpeed(s.d.tws)]],
         ["BTW", s => [s.nav.btw === undefined ? CN.fmt.dash : CN.fmt.ang(s.nav.btw), "°T", s.nav.wp ? s.nav.wp.name : ""]],
         ["DTW", s => [s.nav.dtw === undefined ? CN.fmt.dash : CN.fmt.dist(s.nav.dtw), CN.fmt.distU()]],
-        ["XTE", s => s.nav.xte === undefined ? [CN.fmt.dash, "", ""] : [CN.fmt.dist(Math.abs(s.nav.xte)), CN.fmt.distU(), s.nav.xte > 0 ? "◄ steer port" : "steer stbd ►",
-          Math.abs(s.nav.xte) > s.settings.xte_alarm_nm && s.settings.xte_alarm_nm > 0 ? "warn" : ""]],
+        ["VMG", s => s.nav.vmg_wp == null ? [CN.fmt.dash, CN.fmt.speedU(), "to waypoint"] : [CN.fmt.speed(s.nav.vmg_wp), CN.fmt.speedU(), "to waypoint"]],
         ["TTG", s => [CN.fmt.dur(s.nav.ttg), "", s.nav.eta ? "ETA " + CN.fmt.clock(s.nav.eta) : ""]],
       ];
       Chart.bar = defs.map(([label, fn]) => ({ t: CN.tile(label), fn }));
