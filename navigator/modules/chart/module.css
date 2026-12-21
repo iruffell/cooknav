@@ -71,3 +71,6 @@
 .ch-wind .cw-true i { color:var(--acc); opacity:.8; }
 .ch-wind .cw-true span { color:var(--acc); }
 @media (max-width:700px) { .ch-wind svg { width:96px; height:96px; } .ch-wind .cw-t { display:none; } .ch-wind { padding:0 4px; border-radius:50px; } }
+.ch-wind .cw-awa::before, .ch-wind .cw-twa::before { font:700 10px var(--font); letter-spacing:.5px; color:var(--dim); margin-right:6px; }
+.ch-wind .cw-awa::before { content:"AWA"; }
+.ch-wind .cw-twa::before { content:"TWA"; }
