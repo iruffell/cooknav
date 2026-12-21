@@ -47,8 +47,8 @@
       T("STW", s => [F.speed(s.d.stw), F.speedU()]),
       T("HDG", s => [F.ang(s.d.hdg_mag), "°M", s.d.hdg_true === null ? "" : "true " + F.ang(s.d.hdg_true) + "°"]),
       T("Depth", s => [F.depth(s.d.depth), F.depthU(), "", s.d.depth !== null && s.settings.depth_alarm_m > 0 && s.d.depth < s.settings.depth_alarm_m ? "bad" : ""]),
-      T("AWS", s => [F.windSpeed(s.d.aws), F.speedU(), "AWA " + F.rel(s.d.awa) + "°"]),
-      T("TWS", s => [F.windSpeed(s.d.tws), F.speedU(), "TWA " + F.rel(s.d.twa) + "°"]),
+      T("AWS", s => [F.windSpeed(s.d.aws), F.speedU(), "AWA " + F.relDeg(s.d.awa)]),
+      T("TWS", s => [F.windSpeed(s.d.tws), F.speedU(), "TWA " + F.relDeg(s.d.twa)]),
       T("TWD", s => [F.ang(s.d.twd), "°T"]),
       T("Water temp", s => [F.temp(s.d.water_temp), F.tempU()]),
       T("Air temp", s => [F.temp(s.d.air_temp), F.tempU(), s.d.pressure === null ? "" : s.d.pressure.toFixed(0) + " hPa"]),
@@ -98,8 +98,8 @@
         const d = s.d;
         if (d.awa !== null) aw.setAttribute("transform", `rotate(${d.awa} 200 200)`); aw.style.opacity = d.awa === null ? 0.2 : 1;
         if (d.twa !== null) tw.setAttribute("transform", `rotate(${d.twa} 200 200)`); tw.style.opacity = d.twa === null ? 0.2 : 1;
-        aws.set(F.windSpeed(d.aws), F.speedU()); awa.set(F.rel(d.awa), "°");
-        tws.set(F.windSpeed(d.tws), F.speedU()); twa.set(F.rel(d.twa), "°");
+        aws.set(F.windSpeed(d.aws), F.speedU()); awa.set(F.relDeg(d.awa), "");
+        tws.set(F.windSpeed(d.tws), F.speedU()); twa.set(F.relDeg(d.twa), "");
         twd.set(F.ang(d.twd), "°T"); vmg.set(F.speed(d.vmg_wind), F.speedU());
         series($("canvas", ch), [{ k: "tws", color: css("--acc") }], { min: 0, minSpan: 6, fmt: v => F.speed(v, 0) + F.speedU() });
       },

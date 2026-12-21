@@ -76,6 +76,7 @@
     temp(c, n = 1) { return fx(c === null ? null : (CN.units.temp === "F" ? c * 1.8 + 32 : c), n); },
     tempU() { return "°" + CN.units.temp; },
     ang(d, n = 0) { return d === null || d === undefined ? dash : CN.geo.wrap360(d).toFixed(n).padStart(3, "0"); },
+    relDeg(d, n = 0) { return d === null || d === undefined ? dash : Math.abs(d).toFixed(n) + "°" + (d < 0 ? "P" : d > 0 ? "S" : ""); },   // 77°S
     rel(d, n = 0) { return d === null || d === undefined ? dash : Math.abs(d).toFixed(n) + (d < 0 ? "P" : d > 0 ? "S" : ""); },
     num(v, n = 1) { return fx(v, n); },
     lat(v) { return v === null ? dash : CN.fmt._dm(Math.abs(v), 2) + (v < 0 ? " S" : " N"); },

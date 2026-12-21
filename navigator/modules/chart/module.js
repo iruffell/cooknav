@@ -422,11 +422,10 @@
     updateWind(d) {
       const F = CN.fmt, h = Chart.host, w = $(".ch-wind", h); if (!w) return;
       const setSpd = (e, v, u) => { e.textContent = v; const m = document.createElement("small"); m.textContent = u; e.appendChild(m); };
-      const deg = r => String(r).replace(/^(-?\d+)/, "$1°");        // "77S" -> "77°S"
       if (d.awa !== null) Chart._aw.setAttribute("transform", `rotate(${d.awa} 200 200)`); Chart._aw.style.opacity = d.awa === null ? 0.2 : 1;
       if (d.twa !== null) Chart._tw.setAttribute("transform", `rotate(${d.twa} 200 200)`); Chart._tw.style.opacity = d.twa === null ? 0.2 : 1;
-      setSpd($(".cw-aws", w), F.windSpeed(d.aws), F.speedU()); $(".cw-awa", w).textContent = d.awa === null ? "" : deg(F.rel(d.awa));
-      setSpd($(".cw-tws", w), F.windSpeed(d.tws), F.speedU()); $(".cw-twa", w).textContent = d.twa === null ? "" : deg(F.rel(d.twa));
+      setSpd($(".cw-aws", w), F.windSpeed(d.aws), F.speedU()); $(".cw-awa", w).textContent = d.awa === null ? "" : F.relDeg(d.awa);
+      setSpd($(".cw-tws", w), F.windSpeed(d.tws), F.speedU()); $(".cw-twa", w).textContent = d.twa === null ? "" : F.relDeg(d.twa);
       w.querySelectorAll("b").forEach((b, i) => b.textContent = i ? "TWS" : "AWS");
     },
 
