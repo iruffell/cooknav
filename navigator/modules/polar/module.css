@@ -16,5 +16,5 @@
 .po-title { position:absolute; left:10px; top:6px; font:700 12px var(--font); color:var(--dim); z-index:1; pointer-events:none; }
 .po-name { position:absolute; right:10px; top:6px; font:600 12px var(--mono); color:var(--dim); z-index:1; pointer-events:none; }
 .po-msg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--dim); font:600 15px var(--font); text-align:center; padding:20px; pointer-events:none; }
-@media (max-width:900px) { .po-root { grid-template-columns:1fr; grid-template-rows:minmax(320px,1fr) auto; overflow:auto; } }
+@container pane (max-width:900px) { .po-root { grid-template-columns:1fr; grid-template-rows:minmax(320px,1fr) auto; overflow:auto; } }
 .po-msg[hidden] { display:none; }

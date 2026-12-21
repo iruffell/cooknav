@@ -208,8 +208,7 @@
     for (const e of s.events) if (e.id > seenEvent) { if (!firstFrame) CN.toast(e.text, e.level); seenEvent = e.id; }
     firstFrame = false;
     CN.listeners.forEach(f => f(s));
-    const m = CN.active && CN.modules[CN.active];
-    if (m && m.update) m.update(s);
+    for (const id of CN.mounted || []) { const m = CN.modules[id]; if (m && m.update) m.update(s); }
   }
 
   function connect() {
@@ -222,19 +221,45 @@
   // ---------------------------------------------------------------- module loading / navigation
   function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); }); }
 
+  // One module fills the view; in split screen a second module sits beside it (stacked on narrow / portrait screens).
+  CN.sec = null;                                   // id of the second module, or null
+  CN.mounted = [];
+  function layout() {
+    for (const id of CN.mounted) { const m = CN.modules[id]; if (m && m.unmount) m.unmount(); }
+    const view = $("#view"); view.innerHTML = "";
+    if (CN.sec && (CN.sec === CN.active || !CN.modules[CN.sec])) CN.sec = null;
+    view.classList.toggle("split", !!CN.sec);
+    const ids = [CN.active].concat(CN.sec ? [CN.sec] : []);
+    CN.mounted = ids;
+    for (const id of ids) {
+      const pane = document.createElement("div"); pane.className = "pane"; pane.dataset.id = id; view.appendChild(pane);
+      const host = document.createElement("div"); host.style.cssText = "position:absolute;inset:0"; pane.appendChild(host);
+      CN.modules[id].mount(host);
+    }
+    for (const id of ids) { const m = CN.modules[id]; if (CN.state && m.update) m.update(CN.state); }
+    LS.set("module", CN.active); LS.set("split", CN.sec || "");
+    history.replaceState(null, "", "#" + CN.active + (CN.sec ? "+" + CN.sec : ""));
+    document.querySelectorAll("#rail button").forEach(b => { b.classList.toggle("active", b.dataset.id === CN.active); b.classList.toggle("also", b.dataset.id === CN.sec); });
+    const sel = $("#split-sel"), sb = $("#btn-split");
+    sb.classList.toggle("on", !!CN.sec); sel.hidden = !CN.sec;
+    if (CN.sec) { sel.innerHTML = CN.order.filter(x => x !== CN.active).map(x => `<option value="${x}">${(CN.titles[x] || x)}</option>`).join(""); sel.value = CN.sec; }
+  }
   function show(id) {
     if (!CN.modules[id]) return;
-    const cur = CN.active && CN.modules[CN.active];
-    if (cur && cur.unmount) cur.unmount();
-    const view = $("#view"); view.innerHTML = "";
-    CN.active = id; LS.set("module", id); history.replaceState(null, "", "#" + id);
-    document.querySelectorAll("#rail button").forEach(b => b.classList.toggle("active", b.dataset.id === id));
-    const m = CN.modules[id], host = document.createElement("div");
-    host.style.cssText = "position:absolute;inset:0"; view.appendChild(host);
-    m.mount(host);
-    if (CN.state && m.update) m.update(CN.state);
+    if (CN.sec === id) CN.sec = CN.active;       // picking the other pane's page swaps them
+    CN.active = id; layout();
   }
-  CN.show = show;
+  function setSplit(on, id) {
+    if (!on) CN.sec = null;
+    else {
+      CN.sec = (id && CN.modules[id] && id !== CN.active) ? id
+        : CN.sec && CN.sec !== CN.active ? CN.sec
+        : (CN.active === "chart" ? "polar" : "chart");
+      if (CN.sec === CN.active || !CN.modules[CN.sec]) CN.sec = CN.order.find(x => x !== CN.active) || null;
+    }
+    layout();
+  }
+  CN.show = show; CN.setSplit = setSplit; CN.titles = {};
 
   async function boot() {
     let mods = [];
@@ -245,12 +270,17 @@
         await loadScript("/modules/" + m.id + "/module.js");
         const b = document.createElement("button"); b.dataset.id = m.id;
         b.innerHTML = '<span class="ico">' + (m.icon || "▣") + "</span><span>" + (m.title || m.id) + "</span>";
-        b.onclick = () => show(m.id); $("#rail").appendChild(b); CN.order.push(m.id);
+        CN.titles[m.id] = m.title || m.id; b.onclick = e => { if (e.shiftKey && CN.sec) setSplit(true, m.id); else show(m.id); }; $("#rail").appendChild(b); CN.order.push(m.id);
       } catch (e) { CN.toast("Module " + m.id + " failed to load", "warn"); }
     }
     connect();
-    const want = location.hash.slice(1) || LS.get("module", "");
-    show(CN.modules[want] ? want : CN.order[0]);
+    const [want, want2] = (location.hash.slice(1) || LS.get("module", "")).split("+");
+    CN.active = CN.modules[want] ? want : CN.order[0];
+    const sec = want2 !== undefined ? want2 : (location.hash ? "" : LS.get("split", ""));
+    CN.sec = CN.modules[sec] && sec !== CN.active ? sec : null;
+    layout();
+    $("#btn-split").onclick = () => setSplit(!CN.sec);
+    $("#split-sel").onchange = e => setSplit(true, e.target.value);
   }
   boot();
 })();
