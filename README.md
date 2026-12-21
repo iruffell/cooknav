@@ -6,11 +6,15 @@ provide the screens. Chart data is OpenStreetMap plus **OpenSeaMap** seamarks; A
 [Open Waters](https://openwaters.io/ais/). A built-in **NMEA 2000 boat simulator** stands in for real
 sensors while the boat is on the hard.
 
-![Chart: route, AIS target details and closest-approach line](docs/chart.jpg)
+![Chart: route, depth shading and soundings, wind dial, AIS target details and closest-approach line](docs/chart.jpg)
 
 | Wind | Steer |
 | --- | --- |
 | ![Wind page](docs/wind.jpg) | ![Steer page](docs/steer.jpg) |
+
+| Polar | History |
+| --- | --- |
+| ![Polar page: live speed against the boat polar](docs/polar.jpg) | ![History page](docs/history.jpg) |
 
 ## Features
 
