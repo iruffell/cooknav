@@ -509,7 +509,7 @@
     hit(sx, sy) {
       const S = CN.state, near = (lat, lon) => { const p = Chart.toScreen(lat, lon); return Math.hypot(p[0] - sx, p[1] - sy) < 18; };
       if (S && opts.ais) for (const t of S.ais) if (t.lat !== null && near(t.lat, t.lon)) return { type: "ais", t };
-      if (opts.route) for (const p of route.points) if (near(p.lat, p.lon)) return { type: "rpt", p };
+      if (opts.route) for (let i = S && S.nav.active ? S.nav.idx : 0; i < route.points.length; i++) { const p = route.points[i]; if (near(p.lat, p.lon)) return { type: "rpt", p }; }   // passed points are hidden
       for (const w of wpts) if (near(w.lat, w.lon)) return { type: "wpt", p: w };
       if (opts.tides && view.zoom >= TIDE_MINZ) for (const st of marine.tides) if (near(st.lat, st.lon)) return { type: "tide", st };
       if (opts.currents && view.zoom >= CUR_MINZ) for (const c of marine.cur.stations.concat(marine.cur.model)) if (near(c.lat, c.lon)) return { type: "cur", c };
@@ -924,14 +924,16 @@
       if (opts.route && route.points.length) {
         const pts = route.points;
         for (let i = 0; i < pts.length - 1; i++) {   // legs between route points
+          if (i + 1 < act) continue;                  // already sailed: the track shows it
           const a = L(pts[i].lat, pts[i].lon), b = L(pts[i + 1].lat, pts[i + 1].lon);
-          const lw = i + 1 === act ? 7 : 5, al = i + 1 < act ? 0.4 : i + 1 === act ? 0.95 : 0.8;
+          const lw = i + 1 === act ? 7 : 5, al = i + 1 === act ? 0.95 : 0.8;
           c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineCap = "round"; c.lineWidth = lw + 3; c.strokeStyle = day ? "rgba(255,255,255,.6)" : "rgba(0,0,0,.5)"; c.globalAlpha = al; c.stroke();   // casing for contrast
           c.lineWidth = lw; c.strokeStyle = mag; c.stroke(); c.globalAlpha = 1; c.lineCap = "butt";
         }
         if (act === 0 && nav.from) { const a = L(nav.from.lat, nav.from.lon), b = L(pts[0].lat, pts[0].lon); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = 7; c.strokeStyle = mag; c.globalAlpha = 0.95; c.stroke(); c.globalAlpha = 1; }
         if (me && act >= 0) { const a = L(me[0], me[1]), b = L(pts[act].lat, pts[act].lon); c.beginPath(); c.setLineDash([8, 6]); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.lineWidth = 2.5; c.strokeStyle = mag; c.stroke(); c.setLineDash([]); }
         pts.forEach((p, i) => {
+          if (i < act) return;                          // passed waypoints are not shown
           const q = L(p.lat, p.lon); c.beginPath(); c.arc(q[0], q[1], i === act ? 11 : 9, 0, 7); c.fillStyle = i === act ? mag : halo; c.fill(); c.lineWidth = 3; c.strokeStyle = mag; c.stroke();
           if (z >= 8) label(p.name, q[0], q[1], mag);
         });
