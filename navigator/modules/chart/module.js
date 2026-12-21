@@ -181,8 +181,7 @@
       Chart._windSet = false;
       host.innerHTML = `<div class="ch-root">
         <canvas class="ch-tiles"></canvas><canvas class="ch-over"></canvas>
-        <div class="ch-bar"></div>
-        <div class="ch-wind" title="Wind: apparent (white) and true (blue)"><svg viewBox="0 0 400 400"></svg><div class="cw-t"><div><b>AWS</b><span class="cw-aws">---</span><i class="cw-awa"></i></div><div class="cw-true"><b>TWS</b><span class="cw-tws">---</span><i class="cw-twa"></i></div></div></div>
+        <div class="ch-bar"><div class="ch-wind" title="Wind: apparent (white) and true (blue)"><svg viewBox="0 0 400 400"></svg><div class="cw-t"><div><b>AWS</b><span class="cw-aws">---</span><i class="cw-awa"></i></div><div class="cw-true"><b>TWS</b><span class="cw-tws">---</span><i class="cw-twa"></i></div></div></div></div>
         <div class="ch-ctl">
           <button class="btn icon" data-a="zin" title="Zoom in">＋</button>
           <button class="btn icon" data-a="zout" title="Zoom out">－</button>
@@ -214,7 +213,6 @@
         ["SOG", s => [CN.fmt.speed(s.d.sog), CN.fmt.speedU()]],
         ["COG", s => [CN.fmt.ang(s.d.cog), "°T"]],
         ["Depth", s => [CN.fmt.depth(s.d.depth), CN.fmt.depthU(), "", s.d.depth !== null && s.settings.depth_alarm_m > 0 && s.d.depth < s.settings.depth_alarm_m ? "bad" : ""]],
-        ["AWS", s => [CN.fmt.windSpeed(s.d.aws), CN.fmt.speedU(), s.d.awa === null ? "" : "AWA " + CN.fmt.rel(s.d.awa)]],
         ["TWD", s => [CN.fmt.ang(s.d.twd), "°T", s.d.tws === null ? "" : "TWS " + CN.fmt.windSpeed(s.d.tws)]],
         ["BTW", s => [s.nav.btw === undefined ? CN.fmt.dash : CN.fmt.ang(s.nav.btw), "°T", s.nav.wp ? s.nav.wp.name : ""]],
         ["DTW", s => [s.nav.dtw === undefined ? CN.fmt.dash : CN.fmt.dist(s.nav.dtw), CN.fmt.distU()]],
@@ -223,7 +221,7 @@
         ["TTG", s => [CN.fmt.dur(s.nav.ttg), "", s.nav.eta ? "ETA " + CN.fmt.clock(s.nav.eta) : ""]],
       ];
       Chart.bar = defs.map(([label, fn]) => ({ t: CN.tile(label), fn }));
-      Chart.bar.forEach(b => q(".ch-bar").appendChild(b.t.el));
+      Chart.bar.forEach((b, i) => { const e = b.t.el, side = i < 4 ? 0 : 3; e.style.gridColumn = String(side + (i % 2) + 1); e.style.gridRow = String(((i % 4) >> 1) + 1); q(".ch-bar").appendChild(e); });
       Chart.buildWind(q(".ch-wind svg"));
 
       Chart.ctl.onclick = e => {
@@ -523,7 +521,7 @@
       for (const [label, fn] of acts) { const b = document.createElement("button"); b.className = "btn sm"; b.textContent = label; b.onclick = async () => { Chart.closePop(); try { await fn(); } catch (e) { /* toast shown */ } }; box.appendChild(b); }
       const x = $(".acts", pop).appendChild(document.createElement("button")); x.className = "btn sm"; x.textContent = "✕"; x.onclick = Chart.closePop;
       pop.hidden = false; if (after) after(pop);
-      pop.style.left = clamp(sx + 14, 6, Chart.W - 262) + "px"; pop.style.top = clamp(sy - 20, 70, Math.max(70, Chart.H - pop.offsetHeight - 8)) + "px";
+      pop.style.left = clamp(sx + 14, 6, Chart.W - 262) + "px"; pop.style.top = clamp(sy - 20, 134, Math.max(134, Chart.H - pop.offsetHeight - 8)) + "px";
       Chart._popLL = ll; Chart.redraw();
     },
     closePop() { Chart.pop.hidden = true; Chart._popLL = null; Chart.redraw(); },
@@ -961,7 +959,7 @@
       c.font = "600 12px -apple-system, Segoe UI, sans-serif"; c.lineWidth = 3.5; c.strokeStyle = halo;
       const lt = (len < 1 ? len.toFixed(len < 0.1 ? 2 : 1) : len) + " " + uName; c.strokeText(lt, bx, by - 10); c.fillStyle = fg; c.fillText(lt, bx, by - 10);
       if (me) { const pt = CN.fmt.lat(me[0]) + "  " + CN.fmt.lon(me[1]); c.strokeText(pt, bx, by + 20); c.fillText(pt, bx, by + 20); }
-      c.save(); c.translate(38, 108); c.rotate(-rot); c.beginPath(); c.arc(0, 0, 20, 0, 7); c.fillStyle = "rgba(0,0,0,.55)"; c.fill();
+      c.save(); c.translate(38, 170); c.rotate(-rot); c.beginPath(); c.arc(0, 0, 20, 0, 7); c.fillStyle = "rgba(0,0,0,.55)"; c.fill();
       c.beginPath(); c.moveTo(0, -16); c.lineTo(6, 4); c.lineTo(-6, 4); c.closePath(); c.fillStyle = "#ff5050"; c.fill();
       c.beginPath(); c.moveTo(0, 16); c.lineTo(6, 4); c.lineTo(-6, 4); c.closePath(); c.fillStyle = "#cfd8e0"; c.fill(); c.restore();
     },
