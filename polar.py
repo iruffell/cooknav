@@ -78,8 +78,11 @@ class Polar:
         if key in self._best:
             return self._best[key]
         up = dn = (0.0, 0.0, 0.0)
-        for k in range(300, 1800 + 1, 5):                # 30.0 .. 180.0 degrees in 0.5 steps
-            a = k / 10.0
+        # only angles the table really covers (no extrapolation closer to the wind than its tightest angle, which
+        # would make the boat point impossibly high), in 0.5 degree steps
+        lo, hi = int(math.ceil(self.twas[0] * 2)), int(self.twas[-1] * 2)
+        for k in range(lo, max(lo, hi) + 1):
+            a = k / 2.0
             s = self.speed(key, a)
             c = s * math.cos(math.radians(a))
             if c > up[2]:

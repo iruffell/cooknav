@@ -454,7 +454,7 @@ class Boat:
         arel = abs(rel)
         m = self.mode_sail
         if m == "direct":
-            m = "beat" if arel < up_a - 1.0 else "run" if arel > dn_a + 1.0 else "direct"
+            m = "beat" if arel < up_a else "run" if arel > dn_a else "direct"
         elif m == "beat" and arel > up_a + 4.0:
             m = "direct"
         elif m == "run" and arel < dn_a - 4.0:
