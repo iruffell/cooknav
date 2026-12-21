@@ -912,9 +912,38 @@ class Core:
         d["vmg_wind"] = d["stw"] * math.cos(math.radians(d["twa"])) if None not in (d["stw"], d["twa"]) else None
         return d
 
+    def _passed_to(self, pts, i, pos, d):
+        """If the boat is moving away from the active waypoint and is on a later leg of the route (within 0.25 nm of it),
+        return that leg's end index: the boat has passed the waypoints in between without 'arriving' at them (e.g. the
+        route was set while the boat was already part-way along it).  Otherwise None."""
+        sog, cog = d["sog"], d["cog"]
+        if i >= len(pts) - 1 or sog is None or cog is None or sog < 0.5:
+            return None
+        if abs(wrap180(cog - bearing(pos[0], pos[1], pts[i]["lat"], pts[i]["lon"]))) <= 90.0:
+            return None                                        # still closing on the active mark
+        cl = math.cos(math.radians(pos[0]))
+        best = None
+        for k in range(i, len(pts) - 1):                       # leg k runs pts[k] -> pts[k + 1]
+            ax, ay = (pts[k]["lon"] - pos[1]) * 60 * cl, (pts[k]["lat"] - pos[0]) * 60
+            bx, by = (pts[k + 1]["lon"] - pos[1]) * 60 * cl, (pts[k + 1]["lat"] - pos[0]) * 60
+            dx, dy = bx - ax, by - ay
+            L2 = dx * dx + dy * dy
+            t = 0.0 if L2 == 0 else max(0.0, min(1.0, -(ax * dx + ay * dy) / L2))
+            dist = math.hypot(ax + t * dx, ay + t * dy)
+            if dist < 0.25 and (best is None or dist < best[0]):
+                best = (dist, k + 1)
+        return best[1] if best and best[1] > i else None
+
     def compute_nav(self, d):
         pts, i = self.route["points"], self.route["active"]
         pos = (d["lat"], d["lon"]) if d["lat"] is not None else None
+        if pos and pts and i < len(pts):
+            k = self._passed_to(pts, i, pos, d)
+            if k is not None:                                  # the boat has moved on along the route: skip what it passed
+                self.event("Passed %s, now heading for %s" % (pts[k - 1]["name"], pts[k]["name"]))
+                self._set_active(k)
+                self._route_changed()
+                i = self.route["active"]
         nav = {"active": bool(pts and i < len(pts)), "idx": i, "arrived": self.arrived}
         if not nav["active"]:
             return nav
