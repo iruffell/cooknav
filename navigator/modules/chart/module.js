@@ -31,6 +31,47 @@
     if (t === 51) return "Search & rescue"; if (t === 52) return "Tug"; if (t === 53) return "Port tender"; if (t === 55) return "Law enforcement"; if (t >= 60 && t < 70) return "Passenger";
     if (t >= 70 && t < 80) return "Cargo"; if (t >= 80 && t < 90) return "Tanker"; if (t >= 90 && t < 100) return "Other"; return K[kind] || "Unknown type";
   }
+  // ---- AIS vessel icons: one silhouette per vessel type (bow up, drawn in a +-12 box); `f` details are light, `s` are dark strokes
+  const AIS_SHAPES = {
+    cargo:  { main: "M0-11 L4-6 L4 10 L-4 10 L-4-6Z", det: [{ d: "M-3 4 h6 v5 h-6z", f: 1 }, { d: "M-4-1 h8 M-4-5 h8", s: 1 }] },
+    tanker: { main: "M0-11 C5-8 5-4 5 0 L5 9 Q5 11 3 11 L-3 11 Q-5 11 -5 9 L-5 0 C-5-4 -5-8 0-11Z", det: [{ d: "M-5-2 h10 M-5 3 h10", s: 1 }, { d: "M-2.5 6.5 h5 v3.5 h-5z", f: 1 }] },
+    passenger: { main: "M0-10 L5-5 L5 10 L-5 10 L-5-5Z", det: [{ d: "M-3-2 h6 v9 h-6z", f: 1 }, { d: "M-3 1 h6 M-3 4 h6", s: 1 }] },
+    sail:   { main: "M0-9 C3-4 3 4 2 9 L-2 9 C-3 4 -3-4 0-9Z", det: [{ d: "M1-8 L8 5 L1 5Z", f: 1 }, { d: "M1-8 L8 5 L1 5Z", s: 1 }] },
+    motor:  { main: "M0-8 C4-4 4 6 3 8 L-3 8 C-4 6 -4-4 0-8Z", det: [{ d: "M-2.2 0 h4.4 v3.4 h-4.4z", f: 1 }] },
+    fish:   { main: "M0-9 L4-3 L3 9 L-3 9 L-4-3Z", det: [{ d: "M0-3 L-10-10 M0-3 L10-10", s: 1 }, { d: "M0 2 m-1.8 0 a1.8 1.8 0 1 0 3.6 0 a1.8 1.8 0 1 0-3.6 0", f: 1 }] },
+    tug:    { main: "M0-8 L6-4 L6 8 L-6 8 L-6-4Z", det: [{ d: "M0 3 m-2.4 0 a2.4 2.4 0 1 0 4.8 0 a2.4 2.4 0 1 0-4.8 0", f: 1 }, { d: "M-6-4 L6-4", s: 1 }] },
+    fast:   { main: "M0-11 L8 9 L0 5 L-8 9Z", det: [{ d: "M0-5 L0 3", s: 1 }] },
+    service: { main: "M0-10 L8 0 L0 10 L-8 0Z", det: [{ d: "M0-4 V4 M-4 0 H4", s: 1 }] },
+    other:  { main: "M0-9 L6 7 L0 4 L-6 7Z", det: [] },
+  };
+  const AIS_CATS = { cargo: "Cargo", tanker: "Tanker", passenger: "Passenger / ferry", sail: "Sailing", motor: "Pleasure / motor", fish: "Fishing", tug: "Tug / towing", fast: "High-speed craft", service: "Pilot / SAR / military / law", other: "Other / unknown" };
+  const AIS_PATHS = {};
+  for (const k in AIS_SHAPES) AIS_PATHS[k] = { main: new Path2D(AIS_SHAPES[k].main), det: AIS_SHAPES[k].det.map(x => Object.assign({ p: new Path2D(x.d) }, x)) };
+  function aisCat(t, kind) {
+    if (t >= 70 && t < 80 || kind === "cargo") return "cargo";
+    if (t >= 80 && t < 90 || kind === "tanker") return "tanker";
+    if (t >= 60 && t < 70 || kind === "ferry") return "passenger";
+    if (t === 36 || kind === "sail") return "sail";
+    if (t === 37 || kind === "motor") return "motor";
+    if (t === 30 || kind === "fish") return "fish";
+    if (t === 31 || t === 32 || t === 52 || kind === "tug") return "tug";
+    if (t >= 40 && t < 50 || (t >= 20 && t < 30)) return "fast";
+    if (t === 35 || t === 50 || t === 51 || t === 53 || t === 55) return "service";
+    return "other";
+  }
+  function drawAisIcon(c, cat, col, sc, alpha) {
+    const P = AIS_PATHS[cat] || AIS_PATHS.other;
+    c.save(); c.scale(sc, sc); c.globalAlpha = alpha; c.fillStyle = col; c.fill(P.main);
+    c.globalAlpha = 1; c.lineWidth = 1.5 / sc; c.strokeStyle = "#000"; c.stroke(P.main);
+    c.lineJoin = "round"; c.lineCap = "round";
+    for (const x of P.det) { if (x.f) { c.fillStyle = "rgba(255,255,255,.88)"; c.fill(x.p); c.lineWidth = 0.8 / sc; c.strokeStyle = "rgba(0,0,0,.6)"; c.stroke(x.p); } else { c.lineWidth = 1.2; c.strokeStyle = "rgba(0,0,0,.65)"; c.stroke(x.p); } }
+    c.restore();
+  }
+  function aisSvg(cat, col) {
+    const S = AIS_SHAPES[cat] || AIS_SHAPES.other;
+    return `<svg class="ais-ic" viewBox="-12 -12 24 24" width="18" height="18"><path d="${S.main}" style="fill:${col}" stroke="#000" stroke-width="1.5"/>` +
+      S.det.map(x => x.f ? `<path d="${x.d}" fill="rgba(255,255,255,.88)" stroke="rgba(0,0,0,.6)" stroke-width=".8"/>` : `<path d="${x.d}" fill="none" stroke="rgba(0,0,0,.65)" stroke-width="1.2" stroke-linecap="round"/>`).join("") + "</svg>";
+  }
   function advance(lat, lon, sog, cog, min) {   // dead-reckon a position forward
     const d = (sog || 0) * min / 60, c = G.rad(cog || 0);
     return [lat + d * Math.cos(c) / 60, lon + d * Math.sin(c) / (60 * Math.cos(G.rad(lat)))];
@@ -596,7 +637,7 @@
       const list = (S ? S.ais : []).slice().sort((a, b) => (b.level - a.level) || ((a.cpa === null ? 99 : a.cpa) - (b.cpa === null ? 99 : b.cpa)) || ((a.range || 99) - (b.range || 99)));
       const col = l => l === 2 ? "var(--bad)" : l === 1 ? "var(--warn)" : "var(--acc)";
       const html = `<div class="rh"><b>AIS targets (${list.length})</b><span style="color:var(--dim);font:12px var(--mono)">sorted by CPA</span></div><div class="rl">` +
-        (list.map(t => `<div class="row ais ${t.mmsi === selected ? "act" : ""}" data-m="${t.mmsi}"><span style="color:${col(t.level)}">▲</span><div>${esc(t.name || t.mmsi)}<small>${CN.fmt.dist(t.range)} ${CN.fmt.distU()} · ${CN.fmt.speed(t.sog)} ${CN.fmt.speedU()}</small></div>` +
+        (list.map(t => `<div class="row ais ${t.mmsi === selected ? "act" : ""}" data-m="${t.mmsi}"><span>${aisSvg(aisCat(t.type, t.kind), col(t.level))}</span><div>${esc(t.name || t.mmsi)}<small>${CN.fmt.dist(t.range)} ${CN.fmt.distU()} · ${CN.fmt.speed(t.sog)} ${CN.fmt.speedU()}</small></div>` +
           `<small style="text-align:right">CPA ${t.cpa === null ? "---" : CN.fmt.dist(t.cpa)}<br>${t.tcpa === null ? "" : t.tcpa.toFixed(0) + " min"}</small></div>`).join("") || '<div class="empty">No AIS targets in range.</div>') + "</div>";
       if (html !== Chart._aisHtml || force) { el.innerHTML = html; Chart._aisHtml = html; }
       el.onclick = e => { const r = e.target.closest("[data-m]"); if (r) Chart.select(+r.dataset.m, true); };
@@ -906,9 +947,9 @@
         const q = L(t.lat, t.lon), col = t.level === 2 ? "#ff3030" : t.level === 1 ? "#ffa020" : (day ? "#2a5a8a" : "#7fc4ff"), moving = (t.sog || 0) > 0.3;
         const ang = G.rad(t.hdg != null && t.hdg < 360 ? t.hdg : (t.cog || 0));
         if (moving && t.cog != null) { const len = t.sog * 0.1 * nmPx, cg = G.rad(t.cog); c.beginPath(); c.moveTo(q[0], q[1]); c.lineTo(q[0] + Math.sin(cg) * len, q[1] - Math.cos(cg) * len); c.lineWidth = 1.5; c.strokeStyle = col; c.stroke(); }
-        c.save(); c.translate(q[0], q[1]); c.beginPath();
-        if (moving) { c.rotate(ang); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(-6, 7); c.closePath(); } else c.arc(0, 0, 6, 0, 7);
-        c.fillStyle = col; c.globalAlpha = 0.85; c.fill(); c.globalAlpha = 1; c.lineWidth = 1.5; c.strokeStyle = "#000"; c.stroke(); c.restore();
+        c.save(); c.translate(q[0], q[1]);
+        if (t.hdg != null && t.hdg < 360 || moving) c.rotate(ang);
+        drawAisIcon(c, aisCat(t.type, t.kind), col, 1.2, moving ? 0.92 : 0.6); c.restore();
         if ((moving ? z >= 11 : z >= 14) || t.level || t.mmsi === selected) label(t.name || String(t.mmsi), q[0], q[1], col);
       }
 
