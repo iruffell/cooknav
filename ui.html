@@ -65,6 +65,9 @@
       <button id="coreRoute" title="Fetch the active route from the Cook Navigator core app and sail it">Run route from Cook Navigator</button>
       <label class="mut" style="width:auto"><input type="checkbox" id="coreFromBoat"> start from boat</label>
     </div>
+    <div class="row">
+      <button id="sendRoute" title="Replace the core app's active route with this route">Send route to Cook Navigator</button>
+    </div>
     <div class="mut" id="coreRouteNote" style="margin:2px 0 6px"></div>
     <div class="row">
       <button class="primary" id="applyRestart">Apply &amp; restart at start</button>
@@ -331,6 +334,21 @@ async function findPol() {
 }
 $('polFind').onclick = findPol;
 $('polQ').onkeydown = e => { if (e.key === 'Enter') findPol(); };
+
+// ---------- route to the Cook Navigator core app
+$('sendRoute').onclick = async () => {
+  const r = cfg.route, pts = [];
+  if (r.start) pts.push({ name: 'Start', lat: r.start[0], lon: r.start[1] });
+  r.waypoints.forEach((p, i) => pts.push({ name: 'WP' + (i + 1), lat: p[0], lon: p[1] }));
+  if (r.end) pts.push({ name: 'End', lat: r.end[0], lon: r.end[1] });
+  try {
+    const res = await fetch('/api/core/route', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Simulator route', points: pts }) });
+    const j = await res.json();
+    if (!res.ok) { $('coreRouteNote').textContent = j.error; return toast(j.error, true); }
+    $('coreRouteNote').textContent = 'Sent ' + j.points + ' points to ' + j.core_url + ' — it is now the core app\'s active route.';
+    toast('Route sent to Cook Navigator');
+  } catch (e) { $('coreRouteNote').textContent = 'Failed: ' + e; }
+};
 
 // ---------- route from the Cook Navigator core app
 $('coreRoute').onclick = async () => {

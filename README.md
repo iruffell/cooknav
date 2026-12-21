@@ -33,6 +33,8 @@ sensors while the boat is on the hard.
   *Boat polar*) can instead pick an own boat from boatpolars.com. If the core is unreachable it falls back to the shared
   `polars/active.json`. *Run route from Cook Navigator* in the simulator UI reads the core's active route
   (`/api/route`) and sails it (optionally starting from the boat's position) as a stop-at-end simulation.
+  *Send route to Cook Navigator* does the reverse: it posts the simulator's route to the core's `/api/route`, so it
+  becomes the active route on the chart (the simulator proxies it as `POST /api/core/route`).
 * **Damping**: speeds and wind are exponentially smoothed in the core (default 4 s, set in Settings, 0 = off) so noisy sensors read steadily.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.

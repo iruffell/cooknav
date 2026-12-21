@@ -306,6 +306,12 @@ class PolarSource:
         with urllib.request.urlopen(req, timeout=4) as r:
             return r.read(2_000_000).decode("utf-8", "replace")
 
+    def core_post(self, path, body):
+        req = urllib.request.Request(self.core_url + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"User-Agent": polarlib.UA, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=6) as r:
+            return r.read(200_000).decode("utf-8", "replace")
+
     def sync(self):
         cfg = self.store.cfg["polar"]
         if cfg["source"] == "boat":
@@ -1520,6 +1526,21 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/polar/select":
                 Api.polars.set(body.get("source", "core"), str(body.get("slug", "")))
                 self._send(200, Api.polars.status())
+            elif path == "/api/core/route":
+                pts = [{"name": str(p.get("name") or "WPT%d" % (i + 1))[:24], "lat": float(p["lat"]), "lon": float(p["lon"])}
+                       for i, p in enumerate(body.get("points", []))][:100]
+                if not pts:
+                    raise ValueError("no route points to send")
+                for p in pts:
+                    _pt([p["lat"], p["lon"]])
+                try:
+                    Api.polars.core_post("/api/route", {"name": str(body.get("name") or "Simulator route")[:40],
+                                                        "points": pts, "active": 0})
+                except OSError as e:
+                    self._send(502, {"error": "cannot send the route to %s (%s)" % (Api.polars.core_url, e)})
+                    return
+                print("[core] sent route of %d points to %s" % (len(pts), Api.polars.core_url), flush=True)
+                self._send(200, {"ok": True, "points": len(pts), "core_url": Api.polars.core_url})
             elif path == "/api/weather/refresh":
                 Api.env.refresh_flag.set()
                 self._send(200, {"ok": True})
