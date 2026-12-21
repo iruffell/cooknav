@@ -74,3 +74,4 @@
 .ch-wind .cw-awa::before, .ch-wind .cw-twa::before { font:700 10px var(--font); letter-spacing:.5px; color:var(--dim); margin-right:6px; }
 .ch-wind .cw-awa::before { content:"AWA"; }
 .ch-wind .cw-twa::before { content:"TWA"; }
+.ch-wind .cw-t span small { font:700 10px var(--font); letter-spacing:.5px; color:var(--dim); margin-left:4px; }
