@@ -28,6 +28,11 @@ sensors while the boat is on the hard.
   (`polars/<boat>.csv`, also at `/api/polar/csv`) and makes it the active polar. The simulator follows it: it sails to
   the polar speed, beats upwind by tacking inside a corridor around the leg, and gybes on deep downwind legs
   (a fixed speed set in the simulator UI means motoring: straight line, no tacking).
+  By default the simulator fetches the active polar from the core over REST (`--core-url`, default
+  `http://localhost:8090`, `/api/polar` and `/api/polar/csv`) and follows changes within ~5 s; its own UI (port 8080,
+  *Boat polar*) can instead pick an own boat from boatpolars.com. If the core is unreachable it falls back to the shared
+  `polars/active.json`. *Run route from Cook Navigator* in the simulator UI reads the core's active route
+  (`/api/route`) and sails it (optionally starting from the boat's position) as a stop-at-end simulation.
 * **Damping**: speeds and wind are exponentially smoothed in the core (default 4 s, set in Settings, 0 = off) so noisy sensors read steadily.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.

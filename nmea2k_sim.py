@@ -25,6 +25,7 @@ import json
 import math
 import os
 import random
+import re
 import socket
 import ssl
 import struct
@@ -98,6 +99,7 @@ DEFAULT_CONFIG = {
     "speed_kn": None,                   # None = automatic (depends on wind)
     "weather": {"source": "live", "twd": 225.0, "tws": 12.0, "cur_kn": 0.4, "cur_dir": 100.0},
     "ais": {"sim_count": 8, "real_enabled": False, "api_key": "", "radius_nm": 20.0},
+    "polar": {"source": "core", "slug": ""},     # core = follow the Cook Navigator core app; boat = own boatpolars.com polar
 }
 
 
@@ -156,6 +158,13 @@ def validate_config(c):
     a["radius_nm"] = _num(a.get("radius_nm"), 1, 100, "radius_nm")
     if not isinstance(a.get("api_key", ""), str) or len(a.get("api_key", "")) > 200:
         raise ValueError("bad api_key")
+    pl = c["polar"]
+    if pl.get("source") not in ("core", "boat"):
+        raise ValueError("polar.source must be core or boat")
+    if not isinstance(pl.get("slug", ""), str) or not re.fullmatch(r"[a-z0-9-]{0,80}", pl.get("slug", "")):
+        raise ValueError("bad polar slug")
+    if pl["source"] == "boat" and not pl["slug"]:
+        raise ValueError("choose a boat for the polar")
     return c
 
 
@@ -270,9 +279,93 @@ class Env:
 
 
 # --------------------------------------------------------------------------- boat model
+class PolarSource:
+    """Where the boat's polar comes from.  Default: the Cook Navigator core app's REST API (/api/polar), so the
+    simulator sails the polar chosen in the chart app's settings.  Or an own boat picked from boatpolars.com.  If the
+    core cannot be reached it falls back to the shared polars/active.json, then the bundled polar."""
+
+    def __init__(self, store, core_url):
+        self.store, self.core_url = store, core_url.rstrip("/")
+        self.pol, self.origin, self.core_ok, self.error = None, "", False, ""
+        self._key = None
+        self.wake = threading.Event()
+        self.sync()
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def _loop(self):
+        while True:
+            self.wake.wait(5.0)
+            self.wake.clear()
+            try:
+                self.sync()
+            except Exception as e:                      # never let the poller die
+                self.error = str(e)
+
+    def _core_json(self, path):
+        req = urllib.request.Request(self.core_url + path, headers={"User-Agent": polarlib.UA})
+        with urllib.request.urlopen(req, timeout=4) as r:
+            return r.read(2_000_000).decode("utf-8", "replace")
+
+    def sync(self):
+        cfg = self.store.cfg["polar"]
+        if cfg["source"] == "boat":
+            if self._key != ("boat", cfg["slug"]):
+                try:
+                    path = os.path.join(polarlib.POLAR_DIR, cfg["slug"] + ".csv")
+                    pol = polarlib.load_file(path, slug=cfg["slug"]) if os.path.exists(path[:-4] + ".json") else None
+                    if pol is None:
+                        pol = polarlib.fetch_boat(cfg["slug"])
+                        polarlib.save_polar(pol)
+                    else:
+                        try:
+                            pol.name = json.load(open(path[:-4] + ".json")).get("name", cfg["slug"])
+                        except (OSError, ValueError):
+                            pol.name = cfg["slug"]
+                    self.pol, self.origin, self.error, self._key = pol, "boatpolars.com", "", ("boat", cfg["slug"])
+                except (OSError, ValueError) as e:
+                    self.error = "could not load %s: %s" % (cfg["slug"], e)
+            return
+        try:
+            j = json.loads(self._core_json("/api/polar"))
+            key = ("core", j.get("slug"), j.get("name"), tuple(j.get("twss", [])), tuple(j.get("twas", [])))
+            if key != self._key:
+                pol = polarlib.parse_csv(self._core_json("/api/polar/csv"), j.get("name", ""), j.get("slug", ""), j.get("meta"))
+                self.pol, self._key = pol, key
+            self.core_ok, self.origin, self.error = True, "Cook Navigator core", ""
+        except (OSError, ValueError) as e:
+            self.core_ok, self.error = False, "core unreachable (%s)" % e
+            if self._key is None or self._key[0] != "fallback":
+                pol, _ = polarlib.load_active()
+                if pol is not None:
+                    self.pol, self.origin, self._key = pol, "local file (core unreachable)", ("fallback",)
+
+    def set(self, source, slug=""):
+        c = json.loads(json.dumps(self.store.cfg))
+        c["polar"] = {"source": source, "slug": slug}
+        validate_config(c)
+        self.store.cfg = c
+        self.store.save()
+        self._key = None
+        self.sync()
+        if self.error and source == "boat":
+            err = self.error
+            c["polar"] = {"source": "core", "slug": ""}
+            self.store.cfg = c
+            self.store.save()
+            self._key = None
+            self.sync()
+            raise ValueError(err)
+
+    def status(self):
+        p = self.pol
+        return {"source": self.store.cfg["polar"]["source"], "slug": self.store.cfg["polar"]["slug"],
+                "name": p.name if p else "", "origin": self.origin, "core_ok": self.core_ok,
+                "core_url": self.core_url, "error": self.error, "twss": p.twss if p else [], "twas": p.twas if p else []}
+
+
 class Boat:
-    def __init__(self, store, env):
-        self.store, self.env = store, env
+    def __init__(self, store, env, polars):
+        self.store, self.env, self.polars = store, env, polars
         self.t = 0.0
         self.var = -1.5                # magnetic variation, degrees (-ve = West)
         self.rudder = 0.0
@@ -282,8 +375,6 @@ class Boat:
         self.cur_kn, self.cur_to = t[3], t[4]
         self.tide_m = t[5]
         self.gust_ratio = t[2]
-        self.polar, self._polar_mt = polarlib.load_active()
-        self._polar_chk = 0.0
         self.tack_s, self.last_tack, self.mode_sail = 1, -999.0, "direct"
         self.apply_route(reset=True)
 
@@ -346,12 +437,7 @@ class Boat:
         too close to the wind (or too far downwind) it beats / runs on alternate tacks inside a corridor around the
         leg and tacks (gybes) at its edges."""
         now = self.t
-        if now - self._polar_chk > 3.0:                    # pick up a polar chosen in the navigator settings
-            self._polar_chk = now
-            mt = polarlib.active_mtime()
-            if mt != self._polar_mt:
-                self.polar, self._polar_mt = polarlib.load_active()
-        pol = self.polar
+        pol = self.polars.pol                              # follows the core's choice (or the own pick) live
         if pol is None or self.store.cfg["speed_kn"] is not None:
             self.mode_sail = "direct"
             return bearing, None
@@ -1332,7 +1418,7 @@ class TcpBroadcaster:
 
 # --------------------------------------------------------------------------- web UI / API
 class Api:
-    boat = env = ais = store = None
+    boat = env = ais = store = polars = None
 
 
 def snapshot():
@@ -1357,6 +1443,7 @@ def snapshot():
                      "dest_pos": list(t["dest"]) if t.get("dest") else None,
                      "destination": t.get("destination"), "callsign": t.get("callsign"),
                      "imo": t.get("imo"), "draught": t.get("draught")} for t in tg],
+            "polar": {k: v for k, v in Api.polars.status().items() if k not in ("twss", "twas")},
             "land": ais.land.status,
             "ais_status": ais.status if Api.store.cfg["ais"]["real_enabled"] else "off",
         }
@@ -1385,6 +1472,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/config":
             with LOCK:
                 self._send(200, Api.store.public())
+        elif path == "/api/polar":
+            self._send(200, Api.polars.status())
+        elif path == "/api/polar/search":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0]
+            try:
+                self._send(200, polarlib.search(q))
+            except OSError as e:
+                self._send(502, {"error": "boatpolars.com: %s" % e})
+        elif path == "/api/polar/csv":
+            p = Api.polars.pol
+            self._send(200 if p else 404, p.to_csv().encode() if p else {"error": "no polar"}, "text/csv; charset=utf-8")
+        elif path == "/api/core/route":
+            try:
+                r = json.loads(Api.polars._core_json("/api/route"))
+                pts = [{"name": p.get("name", ""), "lat": p["lat"], "lon": p["lon"]} for p in r.get("points", [])]
+                self._send(200, {"name": r.get("name", ""), "points": pts, "active": r.get("active", 0),
+                                 "core_url": Api.polars.core_url})
+            except (OSError, ValueError, KeyError) as e:
+                self._send(502, {"error": "cannot read the route from %s (%s)" % (Api.polars.core_url, e)})
         else:
             self._send(404, {"error": "not found"})
 
@@ -1411,6 +1517,9 @@ class Handler(BaseHTTPRequestHandler):
                     print("[config] updated (restart=%s) route=%d points mode=%s" % (
                         restart, len(Api.boat.pts), new["route"]["mode"]), flush=True)
                     self._send(200, Api.store.public())
+            elif path == "/api/polar/select":
+                Api.polars.set(body.get("source", "core"), str(body.get("slug", "")))
+                self._send(200, Api.polars.status())
             elif path == "/api/weather/refresh":
                 Api.env.refresh_flag.set()
                 self._send(200, {"ok": True})
@@ -1433,15 +1542,18 @@ def main():
     ap.add_argument("--dump", action="store_true", help="print CAN frames to stdout (candump style)")
     ap.add_argument("--src", type=int, default=42, help="N2K source address (default 42)")
     ap.add_argument("--speedup", type=float, default=1.0, help="simulation time multiplier")
+    ap.add_argument("--core-url", default="http://localhost:8090", metavar="URL",
+                    help="Cook Navigator core app REST API: source of the boat polar and of routes (default %(default)s)")
     ap.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = forever)")
     args = ap.parse_args()
 
     store = ConfigStore(args.config)
     env = Env(store)
-    boat = Boat(store, env)
+    polars = PolarSource(store, args.core_url)
+    boat = Boat(store, env, polars)
     ais = AisManager(store, use_land=not args.no_land)
     env.pos_getter = ais.pos_getter = lambda: (boat.lat, boat.lon)
-    Api.boat, Api.env, Api.ais, Api.store = boat, env, ais, store
+    Api.boat, Api.env, Api.ais, Api.store, Api.polars = boat, env, ais, store, polars
     enc = Encoders()
     fw = FrameWriter(args.src, args.can, args.dump)
     tcp = TcpBroadcaster(args.tcp) if args.tcp else None

@@ -192,14 +192,20 @@ def active_mtime():
         return 0.0
 
 
-def set_active(pol):
-    """Save pol under polars/<slug>.csv and make it the active polar for the simulator and the core."""
+def save_polar(pol):
+    """Save pol under polars/<slug>.csv (+ .json) without making it the active polar.  -> slug"""
     slug = re.sub(r"[^a-z0-9-]", "", pol.slug.lower()) or "custom"
     os.makedirs(POLAR_DIR, exist_ok=True)
     with open(os.path.join(POLAR_DIR, slug + ".csv"), "w", encoding="utf-8") as f:
         f.write(pol.to_csv())
     with open(os.path.join(POLAR_DIR, slug + ".json"), "w", encoding="utf-8") as f:
         json.dump({"name": pol.name, "slug": slug, "meta": pol.meta}, f)
+    return slug
+
+
+def set_active(pol):
+    """Save pol and make it the active polar for the core (and a simulator on the same machine)."""
+    slug = save_polar(pol)
     tmp = ACTIVE + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"slug": slug, "name": pol.name, "csv": slug + ".csv"}, f)
