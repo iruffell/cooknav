@@ -24,5 +24,8 @@
   .in-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(6,minmax(0,1fr)); }
   .in-wind { grid-template-columns:1fr; grid-template-rows:minmax(0,1.2fr) minmax(0,1fr) minmax(0,.6fr); } .in-wind .dial { grid-row:auto; }
   .in-steer { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:46px minmax(0,.8fr) minmax(0,.8fr) repeat(4,minmax(0,1fr)); }
-  .in-depth, .in-boat { grid-template-columns:1fr; grid-template-rows:repeat(3,minmax(0,1fr)); } .in-depth .big, .in-depth .chart, .in-boat .heel { grid-row:auto; grid-column:auto; }
+  .in-depth { grid-template-columns:1fr; grid-template-rows:repeat(3,minmax(0,1fr)); } .in-depth .big, .in-depth .chart { grid-row:auto; grid-column:auto; }
+  /* boat: heel picture across the top, the six readouts in two columns below (scrolls if the screen is very short) */
+  .in-boat { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(150px,1.3fr) repeat(3,minmax(84px,1fr)); overflow-y:auto; }
+  .in-boat .heel { grid-row:auto; grid-column:1/-1; }
 }
