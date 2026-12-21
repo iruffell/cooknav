@@ -935,11 +935,28 @@ class Core:
         rem = nav["dtw"] + sum(dist_nm(pts[k]["lat"], pts[k]["lon"], pts[k + 1]["lat"], pts[k + 1]["lon"])
                                for k in range(i, len(pts) - 1))
         nav["route_dtw"] = rem
-        if vmg is not None and vmg > 0.2:
-            nav["ttg"] = nav["dtw"] / vmg * 3600
-            nav["eta"] = time.time() + nav["ttg"]
-            nav["route_ttg"] = rem / vmg * 3600
-            nav["route_eta"] = time.time() + nav["route_ttg"]
+        # TTG / ETA from a smoothed speed towards the mark (the instantaneous VMG swings about while beating, tacking or
+        # turning and would blank the figures); if the boat is not making ground towards it, estimate from SOG instead
+        now = time.time()
+        if getattr(self, "_vmg_leg", None) != (i, wp["lat"], wp["lon"]):
+            self._vmg_leg, self._vmg_s, self._sog_s, self._vmg_t = (i, wp["lat"], wp["lon"]), None, None, now
+        dtv = max(0.0, min(now - self._vmg_t, 5.0)); self._vmg_t = now
+        a = 1.0 - math.exp(-dtv / 30.0)
+        if vmg is not None:
+            self._vmg_s = vmg if self._vmg_s is None else self._vmg_s + (vmg - self._vmg_s) * a
+        if sog is not None:
+            self._sog_s = sog if self._sog_s is None else self._sog_s + (sog - self._sog_s) * a
+        spd, est = None, False
+        if self._vmg_s is not None and self._vmg_s > 0.2:
+            spd = self._vmg_s
+        elif self._sog_s is not None and self._sog_s > 0.5:
+            spd, est = self._sog_s, True
+        if spd is not None and nav["dtw"] / spd < 99:
+            nav["ttg"] = nav["dtw"] / spd * 3600
+            nav["eta"] = now + nav["ttg"]
+            nav["route_ttg"] = rem / spd * 3600
+            nav["route_eta"] = now + nav["route_ttg"]
+            nav["ttg_est"] = est
         if not self.arrived and nav["dtw"] < self.settings["arrival_nm"]:
             if i < len(pts) - 1:
                 self.event("Arrived at %s, next: %s" % (wp["name"], pts[i + 1]["name"]))

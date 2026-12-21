@@ -154,7 +154,7 @@
         turn.set(rel === null ? F.dash : Math.abs(rel).toFixed(0), rel === null ? "" : (rel < 0 ? "° ◄ PORT" : "° STBD ►"), "", rel !== null && Math.abs(rel) > 20 ? "warn" : "");
         btw.set(n.btw === undefined ? F.dash : F.ang(n.btw), "°T"); dtw.set(n.dtw === undefined ? F.dash : F.dist(n.dtw), F.distU());
         xte.set(n.xte === undefined ? F.dash : F.dist(Math.abs(n.xte)), F.distU(), n.xte === undefined ? "" : n.xte > 0 ? "right of track" : "left of track");
-        ttg.set(F.dur(n.ttg), "", "hh:mm"); eta.set(n.eta ? F.clock(n.eta) : "--:--", "");
+        ttg.set(F.dur(n.ttg), "", n.ttg_est ? "estimated from SOG" : "hh:mm"); eta.set(n.eta ? F.clock(n.eta) : "--:--", "");
         vmg.set(n.vmg_wp === undefined || n.vmg_wp === null ? F.dash : F.speed(n.vmg_wp), F.speedU());
         rem.set(n.route_dtw === undefined ? F.dash : F.dist(n.route_dtw), F.distU(), n.route_eta ? "ETA " + F.clock(n.route_eta) : "");
       },
