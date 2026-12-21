@@ -38,7 +38,8 @@
 .ch-tgt .tg-grid { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font:12px var(--mono); }
 .ch-tgt .tg-grid span { color:var(--dim); } .ch-tgt .tg-grid b { font-weight:600; text-align:right; overflow-wrap:anywhere; }
 .ch-tgt .acts { display:flex; gap:6px; margin-top:8px; }
-.ch-panel[hidden], .ch-nopos[hidden] { display:none !important; }
+.ch-move { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--acc,#4af); padding:8px 12px; border-radius:10px; display:flex; gap:10px; align-items:center; font-weight:600; z-index:5; }
+.ch-panel[hidden], .ch-nopos[hidden], .ch-move[hidden] { display:none !important; }
 .ch-legend { position:absolute; right:10px; bottom:26px; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:11px var(--mono); pointer-events:none; }
 .ch-legend b { display:block; margin-bottom:3px; }
 .ch-legend div { display:flex; align-items:center; gap:6px; line-height:1.5; }

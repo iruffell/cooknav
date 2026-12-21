@@ -14,7 +14,7 @@ HTTP API (JSON):
     GET  /api/track            recorded track           GET  /api/route       active route
     GET  /api/waypoints        saved waypoints          GET  /tiles/<layer>/<z>/<x>/<y>.png   cached tile proxy
     POST /api/route            {points:[{lat,lon,name}], active}
-    POST /api/route/goto|add|remove|active|clear         POST /api/waypoints | /api/waypoints/delete
+    POST /api/route/goto|add|remove|move|active|clear         POST /api/waypoints | /api/waypoints/delete
     POST /api/mob              POST /api/settings        POST /api/track/clear
 
 Pure standard library.  Python 3.8+.
@@ -801,6 +801,30 @@ class Core:
             self._set_active(act - 1 if idx < act else act)
             self._route_changed()
 
+    def api_route_move(self, body):
+        with self.lock:
+            lat, lon = float(body["lat"]), float(body["lon"])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("position out of range")
+            p = next((p for p in self.route["points"] if p["id"] == body.get("id")), None)
+            if p is None:
+                raise ValueError("no such route point")
+            p["lat"], p["lon"] = lat, lon
+            self._set_active(self.route["active"])
+            self._route_changed()
+
+    def api_wpt_move(self, body):
+        with self.lock:
+            lat, lon = float(body["lat"]), float(body["lon"])
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError("position out of range")
+            w = next((w for w in self.waypoints if w["id"] == body.get("id")), None)
+            if w is None:
+                raise ValueError("no such waypoint")
+            w["lat"], w["lon"] = lat, lon
+            self.wpt_rev += 1
+            self._file["waypoints"].save(self.waypoints)
+
     def api_route_active(self, body):
         with self.lock:
             self._set_active(int(body["index"]))
@@ -1272,7 +1296,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"", ct, "max-age=60")
 
     POST = {"/api/route": "api_route_set", "/api/route/goto": "api_goto", "/api/route/add": "api_route_add",
-            "/api/route/remove": "api_route_remove", "/api/route/active": "api_route_active",
+            "/api/route/remove": "api_route_remove", "/api/route/move": "api_route_move", "/api/waypoints/move": "api_wpt_move", "/api/route/active": "api_route_active",
             "/api/route/clear": "api_route_clear", "/api/waypoints": "api_wpt_add",
             "/api/waypoints/delete": "api_wpt_delete", "/api/mob": "api_mob", "/api/settings": "api_settings",
             "/api/track/clear": "api_track_clear", "/api/polar/select": "api_polar_select"}

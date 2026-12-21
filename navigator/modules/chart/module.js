@@ -241,11 +241,12 @@
         <div class="ch-time" hidden><button class="ch-t-now" title="Now">Now</button><button class="ch-t-m" title="-3 h">−3h</button><input class="ch-t-r" type="range" min="0" max="72" step="1" value="0"><button class="ch-t-p" title="+3 h">+3h</button><span class="ch-t-l">Now</span></div>
         <div class="ch-legends"><div class="ch-mlegend ch-legend" hidden></div><div class="ch-legend ch-dlegend" hidden></div></div>
         <div class="ch-nopos" hidden>NO POSITION</div>
+        <div class="ch-move" hidden><span></span><button class="btn sm">Cancel</button></div>
         <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
       </div>`;
       const q = s => $(s, host);
       Chart.host = host; Chart.tc = q(".ch-tiles"); Chart.oc = q(".ch-over"); Chart.pop = q(".ch-pop");
-      Chart.aisEl = q(".ch-ais"); Chart.tgtEl = q(".ch-tgt"); Chart.layersEl = q(".ch-layers"); Chart.routeEl = q(".ch-route"); Chart.ctl = q(".ch-ctl"); Chart.nopos = q(".ch-nopos");
+      Chart.aisEl = q(".ch-ais"); Chart.tgtEl = q(".ch-tgt"); Chart.layersEl = q(".ch-layers"); Chart.routeEl = q(".ch-route"); Chart.ctl = q(".ch-ctl"); Chart.nopos = q(".ch-nopos"); Chart.moveEl = q(".ch-move"); Chart.moveEl.querySelector("button").onclick = () => Chart.endMove();
       Chart.tctx = Chart.tc.getContext("2d"); Chart.octx = Chart.oc.getContext("2d");
       Chart.W = 0;
 
@@ -517,7 +518,15 @@
       return null;
     },
 
+    // move a route point / saved waypoint: pick "Move" in its popup, then tap the new position
+    startMove(kind, p) { Chart.moving = { kind, id: p.id, name: p.name }; Chart.moveEl.firstChild.textContent = "Tap the chart to place " + p.name; Chart.moveEl.hidden = false; Chart.redraw(); },
+    endMove() { Chart.moving = null; if (Chart.moveEl) Chart.moveEl.hidden = true; Chart.redraw(); },
     tap(sx, sy) {
+      if (Chart.moving) {
+        const m = Chart.moving, ll = Chart.screenToLatLon(sx, sy); Chart.endMove();
+        CN.post(m.kind === "rpt" ? "/api/route/move" : "/api/waypoints/move", { id: m.id, lat: ll[0], lon: ll[1] }).catch(() => {});
+        return;
+      }
       const h = Chart.hit(sx, sy), S = CN.state, d = S ? S.d : {};
       const me = d.lat !== null && d.lat !== undefined ? [d.lat, d.lon] : null;
       let ll = Chart.screenToLatLon(sx, sy), title = "Position", extra = "", acts = [];
@@ -548,6 +557,7 @@
         ll = [h.p.lat, h.p.lon]; title = esc(h.p.name) + (h.type === "wpt" ? (h.p.mob ? " (MOB)" : " (waypoint)") : " (route)");
         extra = rb(ll);
         acts.push(["Go to", () => CN.post("/api/route/goto", { lat: h.p.lat, lon: h.p.lon, name: h.p.name })]);
+        acts.push(["Move", () => Chart.startMove(h.type, h.p)]);
         if (h.type === "rpt") acts.push(["Remove", () => CN.post("/api/route/remove", { id: h.p.id })]);
         else { acts.push(["Add to route", () => CN.post("/api/route/add", h.p)]); acts.push(["Delete", () => CN.post("/api/waypoints/delete", { id: h.p.id })]); }
       } else {
