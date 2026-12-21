@@ -231,18 +231,51 @@
     view.classList.toggle("split", !!CN.sec);
     const ids = [CN.active].concat(CN.sec ? [CN.sec] : []);
     CN.mounted = ids;
-    for (const id of ids) {
+    ids.forEach((id, k) => {
+      if (k === 1) {                                 // draggable divider between the two panes
+        const sp = document.createElement("div"); sp.id = "splitter"; sp.tabIndex = 0; sp.setAttribute("role", "separator");
+        sp.title = "Drag to resize (double-click: 50/50)"; view.appendChild(sp); wireSplitter(sp);
+      }
       const pane = document.createElement("div"); pane.className = "pane"; pane.dataset.id = id; view.appendChild(pane);
       const host = document.createElement("div"); host.style.cssText = "position:absolute;inset:0"; pane.appendChild(host);
       CN.modules[id].mount(host);
-    }
+    });
+    view.style.setProperty("--r", CN.ratio);
     for (const id of ids) { const m = CN.modules[id]; if (CN.state && m.update) m.update(CN.state); }
     LS.set("module", CN.active); LS.set("split", CN.sec || "");
     history.replaceState(null, "", "#" + CN.active + (CN.sec ? "+" + CN.sec : ""));
     document.querySelectorAll("#rail button").forEach(b => { b.classList.toggle("active", b.dataset.id === CN.active); b.classList.toggle("also", b.dataset.id === CN.sec); });
-    const sel = $("#split-sel"), sb = $("#btn-split");
-    sb.classList.toggle("on", !!CN.sec); sel.hidden = !CN.sec;
-    if (CN.sec) { sel.innerHTML = CN.order.filter(x => x !== CN.active).map(x => `<option value="${x}">${(CN.titles[x] || x)}</option>`).join(""); sel.value = CN.sec; }
+    const sl = $("#split-l"), sr = $("#split-r"), sb = $("#btn-split");
+    sb.classList.toggle("on", !!CN.sec); sl.hidden = sr.hidden = !CN.sec;
+    document.body.classList.toggle("is-split", !!CN.sec);
+    if (CN.sec) {
+      const opts = CN.order.map(x => `<option value="${x}">${(CN.titles[x] || x)}</option>`).join("");
+      sl.innerHTML = sr.innerHTML = opts; sl.value = CN.active; sr.value = CN.sec;
+    }
+  }
+  CN.ratio = Math.min(0.8, Math.max(0.2, +LS.get("splitRatio", 0.5) || 0.5));     // share of the view taken by the first pane
+  function setRatio(r, save) {
+    CN.ratio = Math.min(0.8, Math.max(0.2, r)); $("#view").style.setProperty("--r", CN.ratio);
+    if (save) LS.set("splitRatio", CN.ratio);
+  }
+  function wireSplitter(sp) {
+    const stacked = () => matchMedia("(max-width:900px), (max-aspect-ratio:1/1)").matches;
+    sp.onpointerdown = e => {
+      e.preventDefault(); sp.setPointerCapture(e.pointerId); sp.classList.add("drag");
+      const view = $("#view");
+      sp.onpointermove = ev => {
+        const b = view.getBoundingClientRect();
+        setRatio(stacked() ? (ev.clientY - b.top) / b.height : (ev.clientX - b.left) / b.width, false);
+      };
+      sp.onpointerup = sp.onpointercancel = () => { sp.onpointermove = sp.onpointerup = sp.onpointercancel = null; sp.classList.remove("drag"); LS.set("splitRatio", CN.ratio); };
+    };
+    sp.ondblclick = () => setRatio(0.5, true);
+    sp.onkeydown = e => {
+      const k = stacked() ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+      if (e.key === k[0]) { setRatio(CN.ratio - 0.03, true); e.preventDefault(); }
+      else if (e.key === k[1]) { setRatio(CN.ratio + 0.03, true); e.preventDefault(); }
+      else if (e.key === "Home" || e.key === "Enter") { setRatio(0.5, true); e.preventDefault(); }
+    };
   }
   function show(id) {
     if (!CN.modules[id]) return;
@@ -280,7 +313,8 @@
     CN.sec = CN.modules[sec] && sec !== CN.active ? sec : null;
     layout();
     $("#btn-split").onclick = () => setSplit(!CN.sec);
-    $("#split-sel").onchange = e => setSplit(true, e.target.value);
+    $("#split-l").onchange = e => show(e.target.value);              // swaps if it is the other pane's page
+    $("#split-r").onchange = e => { if (e.target.value === CN.active) show(CN.sec); else setSplit(true, e.target.value); };   // same page as the left: swap
   }
   boot();
 })();

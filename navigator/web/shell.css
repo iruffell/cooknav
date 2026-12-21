@@ -29,12 +29,19 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-
 #rail button.active { color:var(--acc); border-left-color:var(--acc); background:var(--panel2); }
 #view { grid-area:view; position:relative; overflow:hidden; min-width:0; min-height:0; }
 .pane { position:absolute; inset:0; overflow:hidden; background:var(--bg); container:pane / inline-size; min-width:0; min-height:0; }
-#view.split { display:grid; grid-template-columns:1fr 1fr; gap:3px; background:var(--line); }
+#view.split { --r:.5; display:grid; grid-template-columns:calc(var(--r) * 100% - 3px) 6px 1fr; background:var(--line); }
+#splitter { background:var(--line); cursor:col-resize; touch-action:none; position:relative; z-index:5; }
+#splitter::after { content:""; position:absolute; left:1px; right:1px; top:50%; height:46px; margin-top:-23px; border-radius:2px; background:var(--dim); opacity:.7; }
+#splitter:hover, #splitter:focus-visible, #splitter.drag { background:var(--acc); outline:0; }
+#splitter:hover::after, #splitter.drag::after { background:#001018; }
 #view.split .pane { position:relative; inset:auto; }
-@media (max-width:900px), (max-aspect-ratio:1/1) { #view.split { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+@media (max-width:900px), (max-aspect-ratio:1/1) {
+  #view.split { grid-template-columns:1fr; grid-template-rows:calc(var(--r) * 100% - 3px) 6px 1fr; }
+  #splitter { cursor:row-resize; } #splitter::after { left:50%; right:auto; top:1px; bottom:1px; height:auto; width:46px; margin:0 0 0 -23px; }
+}
 #rail button.also { border-left-color:var(--dim); }
 #btn-split.on { background:var(--acc); color:#001018; }
-#split-sel { padding:4px 6px; max-width:120px; }
+#top .split-sel { padding:4px 6px; max-width:120px; }
 .alarm { padding:5px 12px; border-radius:6px; font:700 13px var(--mono); cursor:pointer; max-width:50vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .alarm.warn { background:var(--warn); color:#111; } .alarm.danger { background:var(--bad); color:#fff; animation:blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity:.55; } }
@@ -65,7 +72,7 @@ dialog select, dialog input[type=number], dialog input[type=search] { background
   #rail { flex-direction:row; border-right:0; border-top:1px solid var(--line); padding:0; justify-content:space-around; }
   #rail button { flex:1; border-left:0; border-top:3px solid transparent; flex-direction:row; justify-content:center; padding:6px; }
   #rail button.active { border-top-color:var(--acc); }
-  .brand { display:none; } #chip-clock { display:none; } #split-sel { max-width:84px; } #toasts { left:10px; bottom:70px; }
+  .brand { display:none; } #chip-clock { display:none; } #top .split-sel { max-width:62px; font-size:12px; padding:4px 2px; } #top .btn.icon { padding-left:8px; padding-right:8px; } #chip-gps { padding:2px 6px; } body.is-split #chips { display:none; } body.is-split #alarm { max-width:60px; overflow:hidden; } #chip-src { display:none; } #toasts { left:10px; bottom:70px; }
 }
 
 /* settings: boat polar lookup */
