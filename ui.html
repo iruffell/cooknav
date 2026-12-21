@@ -48,7 +48,8 @@
       <button data-m="wp">Add waypoint</button>
       <button data-m="end">Set end</button>
     </div>
-    <div class="mut" style="margin:4px 0">Click the map in the chosen mode. Drag markers to adjust.</div>
+    <div class="mut" style="margin:4px 0">Click the map in the chosen mode. Drag markers to adjust, or use ⌖ in the list to move a point to a clicked position.</div>
+    <div id="moveBar" class="mut" hidden style="margin:4px 0;padding:4px 8px;border:1px solid #2fa8e0;border-radius:6px"><span></span> <button id="moveCancel" class="x">Cancel</button></div>
     <details id="ptsBox" open>
       <summary id="ptsSum">Waypoints</summary>
       <table id="pts"></table>
@@ -166,10 +167,11 @@ function redraw() {
 
 function renderTable() {
   const r = cfg.route, rows = [];
-  const row = (tag, p, del) => `<tr><td><b>${tag}</b></td><td>${p ? p[0].toFixed(5) : '–'}</td><td>${p ? p[1].toFixed(5) : '–'}</td><td>${del || ''}</td></tr>`;
-  rows.push(row('Start', r.start));
-  r.waypoints.forEach((p, i) => rows.push(row('WP' + (i + 1), p, `<button class="x" onclick="delWp(${i})">✕</button>`)));
-  rows.push(row('End', r.end, r.end ? `<button class="x" onclick="cfg.route.end=null;redraw()">✕</button>` : ''));
+  const mv = (k, tag) => `<button class="x${moving && moving.k === k ? ' on' : ''}" title="Move ${tag}: then click the map" onclick="startMove('${k}')">⌖</button> `;
+  const row = (tag, p, del, k) => `<tr><td><b>${tag}</b></td><td>${p ? p[0].toFixed(5) : '–'}</td><td>${p ? p[1].toFixed(5) : '–'}</td><td>${p ? mv(k, tag) : ''}${del || ''}</td></tr>`;
+  rows.push(row('Start', r.start, '', 's'));
+  r.waypoints.forEach((p, i) => rows.push(row('WP' + (i + 1), p, `<button class="x" onclick="delWp(${i})">✕</button>`, 'w' + i)));
+  rows.push(row('End', r.end, r.end ? `<button class="x" onclick="cfg.route.end=null;redraw()">✕</button>` : '', 'e'));
   $('pts').innerHTML = rows.join('');
   $('ptsSum').textContent = 'Route points (' + ((r.start ? 1 : 0) + r.waypoints.length + (r.end ? 1 : 0)) + ')';
 }
@@ -177,8 +179,20 @@ $('ptsBox').open = localStorage.getItem('ptsOpen') !== '0';
 $('ptsBox').ontoggle = () => localStorage.setItem('ptsOpen', $('ptsBox').open ? '1' : '0');
 window.delWp = i => { cfg.route.waypoints.splice(i, 1); redraw(); };
 
+// move a point: pick ⌖ on its row, then click the new position on the map
+let moving = null;
+window.startMove = k => {
+  const name = k === 's' ? 'Start' : k === 'e' ? 'End' : 'WP' + (+k.slice(1) + 1);
+  moving = { k, name }; $('moveBar').hidden = false; $('moveBar').firstChild.textContent = 'Click the map to place ' + name + '.'; map.getContainer().style.cursor = 'crosshair'; renderTable();
+};
+function endMove() { moving = null; $('moveBar').hidden = true; map.getContainer().style.cursor = ''; renderTable(); }
+$('moveCancel').onclick = endMove;
 map.on('click', e => {
   const p = [e.latlng.lat, e.latlng.lng], r = cfg.route;
+  if (moving) {
+    const k = moving.k; if (k === 's') r.start = p; else if (k === 'e') r.end = p; else r.waypoints[+k.slice(1)] = p;
+    endMove(); redraw(); return;
+  }
   if (mode === 'start') r.start = p;
   else if (mode === 'end') r.end = p;
   else r.waypoints.push(p);
