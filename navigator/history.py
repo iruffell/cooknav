@@ -51,6 +51,7 @@ FIELDS = [
     ("eng_volts", "FLOAT", "Alternator voltage", "V", False),
     ("fuel_rate", "FLOAT", "Fuel rate", "L/h", False),
     ("fuel_pct", "FLOAT", "Fuel level", "%", False),
+    ("eng_hours", "DOUBLE", "Engine hours (total)", "h", False),
 ]
 COLS = [f[0] for f in FIELDS]
 ANGLE = {f[0] for f in FIELDS if f[4]}
@@ -236,7 +237,7 @@ class History:
         frm, to = self._range(q)
         r = self._query("SELECT COUNT(*), UNIX_TIMESTAMP(MIN(ts)), UNIX_TIMESTAMP(MAX(ts)), MAX(sog), AVG(CASE WHEN sog > 0.5 THEN sog END), "
                         "SUM(sog > 0.5), MAX(tws), MAX(aws), MIN(depth), MAX(depth), AVG(depth), MIN(water_temp), MAX(water_temp), "
-                        "MAX(ABS(roll)) FROM samples WHERE ts >= FROM_UNIXTIME(%s) AND ts < FROM_UNIXTIME(%s)", (frm, to))[0]
+                        "MAX(ABS(roll)), MIN(eng_hours), MAX(eng_hours), SUM(rpm > 0) FROM samples WHERE ts >= FROM_UNIXTIME(%s) AND ts < FROM_UNIXTIME(%s)", (frm, to))[0]
         n = r[0] or 0
         f = lambda v, d=1: None if v is None else round(float(v), d)
         tk = self.track({"from": frm, "to": to, "max": 6000})
@@ -245,6 +246,8 @@ class History:
         return {"from": frm, "to": to, "samples": n, "first": r[1], "last": r[2], "max_sog": f(r[3]), "avg_sog": f(r[4]),
                 "underway_s": int((r[5] or 0) * self.interval), "max_tws": f(r[6]), "max_aws": f(r[7]), "min_depth": f(r[8]),
                 "max_depth": f(r[9]), "avg_depth": f(r[10]), "min_water": f(r[11]), "max_water": f(r[12]), "max_heel": f(r[13]),
+                "eng_run_h": None if r[14] is None else round(float(r[15] - r[14]), 2), "eng_total_h": f(r[15], 1),
+                "eng_on_s": int((r[16] or 0) * self.interval),
                 "distance_nm": round(dist, 1)}
 
     def events_in(self, q):

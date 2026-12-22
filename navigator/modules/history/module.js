@@ -15,7 +15,7 @@
   // ---- units: the core stores kn / m / C; display follows the settings dialog
   const conv = (unit, v) => v === null || v === undefined ? null : unit === "kn" ? v * parseFloat(CN.fmt.speed(1, 6)) : unit === "m" ? v * parseFloat(CN.fmt.depth(1, 6)) : unit === "C" ? parseFloat(CN.fmt.temp(v, 4)) : v;
   const unitLabel = u => u === "kn" ? CN.fmt.speedU() : u === "m" ? CN.fmt.depthU() : u === "C" ? CN.fmt.tempU() : u === "deg" ? "°" : u;
-  const fmtV = (f, v) => v === null || v === undefined ? "---" : f.angle ? String(Math.round(((v % 360) + 360) % 360)).padStart(3, "0") + "°" : (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + unitLabel(f.unit);
+  const fmtV = (f, v) => v === null || v === undefined ? "---" : f.angle ? String(Math.round(((v % 360) + 360) % 360)).padStart(3, "0") + "°" : (f.unit === "h" ? v.toFixed(2) : Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(1)) + " " + unitLabel(f.unit);
 
   const tfmt = (t, span) => {
     const d = new Date(t * 1000), p = n => String(n).padStart(2, "0");
@@ -133,6 +133,7 @@
       c("Max wind", F.speed(d.max_tws, 0), F.speedU(), "true · app. " + F.speed(d.max_aws, 0)) +
       c("Min depth", F.depth(d.min_depth), F.depthU(), "max " + F.depth(d.max_depth) + " · avg " + F.depth(d.avg_depth)) +
       c("Water temp", d.min_water == null ? dash : F.temp(d.min_water, 1) + "–" + F.temp(d.max_water, 1), F.tempU()) +
+      c("Engine", d.eng_total_h == null ? dash : (d.eng_run_h || 0).toFixed(2), "h", d.eng_total_h == null ? "no engine data" : "run " + dur(d.eng_on_s) + " · total " + d.eng_total_h.toFixed(1) + " h") +
       c("Max heel", d.max_heel == null ? dash : d.max_heel.toFixed(0), "°", d.samples.toLocaleString() + " samples");
   }
 

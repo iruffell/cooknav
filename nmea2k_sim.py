@@ -1442,7 +1442,7 @@ def sentences(b, which):
                 nmea("ERRSA,%.1f,A,,V" % b.rudder)]
     if which == "engine":
         return [nmea("IIRPM,E,0,%.0f,100.0,A" % b.rpm),
-                nmea("IIXDR,C,%.1f,C,ENGTEMP,P,%.0f,P,ENGOIL,U,%.2f,V,ALTV,V,%.1f,L,FUELRATE,V,%.1f,P,FUEL,G,%.1f,H,ENGHRS" % (
+                nmea("IIXDR,C,%.1f,C,ENGTEMP,P,%.0f,P,ENGOIL,U,%.2f,V,ALTV,V,%.1f,L,FUELRATE,V,%.1f,P,FUEL,G,%.3f,H,ENGHRS" % (
                     b.eng_temp, b.eng_oil_kpa * 1000.0, b.eng_volts, b.fuel_lph, b.fuel_pct, b.eng_hours))]
     return []
 
