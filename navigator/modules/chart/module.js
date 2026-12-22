@@ -241,12 +241,13 @@
         <div class="ch-time" hidden><button class="ch-t-now" title="Now">Now</button><button class="ch-t-m" title="-3 h">−3h</button><input class="ch-t-r" type="range" min="0" max="72" step="1" value="0"><button class="ch-t-p" title="+3 h">+3h</button><span class="ch-t-l">Now</span></div>
         <div class="ch-legends"><div class="ch-mlegend ch-legend" hidden></div><div class="ch-legend ch-dlegend" hidden></div></div>
         <div class="ch-nopos" hidden>NO POSITION</div>
+        <div class="ch-eng" hidden></div>
         <div class="ch-move" hidden><span></span><button class="btn sm">Cancel</button></div>
         <div class="ch-attr">© OpenStreetMap contributors · © OpenSeaMap</div>
       </div>`;
       const q = s => $(s, host);
       Chart.host = host; Chart.tc = q(".ch-tiles"); Chart.oc = q(".ch-over"); Chart.pop = q(".ch-pop");
-      Chart.aisEl = q(".ch-ais"); Chart.tgtEl = q(".ch-tgt"); Chart.layersEl = q(".ch-layers"); Chart.routeEl = q(".ch-route"); Chart.ctl = q(".ch-ctl"); Chart.nopos = q(".ch-nopos"); Chart.moveEl = q(".ch-move"); Chart.moveEl.querySelector("button").onclick = () => Chart.endMove();
+      Chart.aisEl = q(".ch-ais"); Chart.tgtEl = q(".ch-tgt"); Chart.layersEl = q(".ch-layers"); Chart.routeEl = q(".ch-route"); Chart.ctl = q(".ch-ctl"); Chart.nopos = q(".ch-nopos"); Chart.eng = q(".ch-eng"); Chart.moveEl = q(".ch-move"); Chart.moveEl.querySelector("button").onclick = () => Chart.endMove();
       Chart.tctx = Chart.tc.getContext("2d"); Chart.octx = Chart.oc.getContext("2d");
       Chart.W = 0;
 
@@ -442,6 +443,19 @@
       }
       if (s.nav.idx !== Chart._act || s.nav.active !== Chart._navOn) { Chart._act = s.nav.idx; Chart._navOn = s.nav.active; Chart.renderRoute(); }
       Chart.nopos.hidden = d.lat !== null || view.lat === null;
+      { // engine readout: shown while the engine is running
+        const e = Chart.eng, run = d.rpm !== null && d.rpm !== undefined && d.rpm > 0;
+        e.hidden = !run;
+        if (run) {
+          const hot = d.eng_temp !== null && d.eng_temp > 95, lowOil = d.eng_oil !== null && d.eng_oil < 100;
+          e.classList.toggle("bad", hot || lowOil);
+          e.innerHTML = `<b>⚙ ENGINE</b> <span>${d.rpm.toFixed(0)} <i>rpm</i></span>` +
+            (d.eng_temp !== null ? `<span class="${hot ? "bad" : ""}">${CN.fmt.temp(d.eng_temp, 0)}<i>${CN.fmt.tempU()}</i></span>` : "") +
+            (d.eng_oil !== null ? `<span class="${lowOil ? "bad" : ""}">${d.eng_oil.toFixed(0)} <i>kPa</i></span>` : "") +
+            (d.fuel_rate !== null ? `<span>${d.fuel_rate.toFixed(1)} <i>L/h</i></span>` : "") +
+            (d.fuel_pct !== null ? `<span>⛽ ${d.fuel_pct.toFixed(0)}<i>%</i></span>` : "");
+        }
+      }
       Chart.refreshAis(s);
       if (opts.depth && Chart._legendKey !== depthBandsM(s.settings.depth_alarm_m).join() + CN.units.depth) Chart.syncLegend();
       Chart._ais_at = [...new Set(Object.values(s.src.ais_attr || {}))].join(" · "); Chart.syncAttr();

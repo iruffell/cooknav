@@ -201,7 +201,41 @@
     };
   }
 
-  const PAGES = [["overview", "Overview", overview], ["wind", "Wind", wind], ["steer", "Steer", steer], ["depth", "Depth", depth], ["boat", "Boat", boat]];
+  function engine() {
+    const root = el("in-page in-boat in-engine"), g = el("heel rpm");
+    const MAX = 3600, ang = v => -120 + 240 * Math.min(1, Math.max(0, v / MAX));            // needle angle, degrees from 12 o'clock
+    const pt = (a, r) => [200 + r * Math.sin(a * Math.PI / 180), 150 - r * Math.cos(a * Math.PI / 180)];
+    const arc = (a0, a1, r) => { const [x0, y0] = pt(a0, r), [x1, y1] = pt(a1, r); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+    let ticks = "";
+    for (let v = 0; v <= MAX; v += 400) { const a = ang(v), [x0, y0] = pt(a, 112), [x1, y1] = pt(a, 126), [tx, ty] = pt(a, 98); ticks += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke="var(--dim)" stroke-width="2"/><text x="${tx}" y="${ty + 4}" text-anchor="middle" fill="var(--dim)" font-size="12">${v / 100}</text>`; }
+    g.innerHTML = `<svg viewBox="0 0 400 250"><path d="${arc(-120, 120, 119)}" fill="none" stroke="var(--line)" stroke-width="10" stroke-linecap="round"/>
+      <path d="${arc(ang(3000), 120, 119)}" fill="none" stroke="var(--bad)" stroke-width="10" opacity=".7"/>${ticks}
+      <line id="en-n" x1="200" y1="150" x2="200" y2="44" stroke="var(--acc)" stroke-width="5" stroke-linecap="round"/><circle cx="200" cy="150" r="9" fill="var(--panel2)" stroke="var(--acc)" stroke-width="3"/>
+      <text id="en-v" x="200" y="200" text-anchor="middle" fill="var(--fg)" font-size="38" font-weight="700" font-family="ui-monospace,Menlo,monospace"></text>
+      <text id="en-s" x="200" y="232" text-anchor="middle" fill="var(--dim)" font-size="15" letter-spacing="2"></text></svg>`;
+    root.appendChild(g);
+    const mk = l => { const t = CN.tile(l); root.appendChild(t.el); return t; };
+    const cool = mk("Coolant temp"), oil = mk("Oil pressure"), volt = mk("Alternator"), rate = mk("Fuel rate"), fuel = mk("Fuel level"), hrs = mk("Engine hours");
+    const nd = $("#en-n", g), ev = $("#en-v", g), es = $("#en-s", g);
+    return {
+      el: root,
+      update(s) {
+        const d = s.d, has = d.rpm !== null && d.rpm !== undefined, run = has && d.rpm > 0;
+        nd.setAttribute("transform", `rotate(${ang(has ? d.rpm : 0)} 200 150)`);
+        ev.textContent = has ? d.rpm.toFixed(0) + " rpm" : "--- rpm";
+        es.textContent = !has ? "NO ENGINE DATA" : run ? "RUNNING" : "STOPPED";
+        const hot = run && d.eng_temp !== null && d.eng_temp > 95, low = run && d.eng_oil !== null && d.eng_oil < 100;
+        cool.set(F.temp(d.eng_temp, 0), F.tempU(), hot ? "HIGH" : "", hot ? "bad" : "");
+        oil.set(d.eng_oil === null ? F.dash : d.eng_oil.toFixed(0), "kPa", low ? "LOW" : "", low ? "bad" : "");
+        volt.set(d.eng_volts === null ? F.dash : d.eng_volts.toFixed(1), "V", d.eng_volts !== null && d.eng_volts < 12.0 ? "LOW" : "", d.eng_volts !== null && d.eng_volts < 12.0 ? "warn" : "");
+        rate.set(d.fuel_rate === null ? F.dash : d.fuel_rate.toFixed(1), "L/h");
+        fuel.set(d.fuel_pct === null ? F.dash : d.fuel_pct.toFixed(0), "%", d.fuel_pct !== null && d.fuel_rate > 0.1 ? "~" + (d.fuel_pct * 2 / d.fuel_rate).toFixed(0) + " h left (200 L tank)" : "", d.fuel_pct !== null && d.fuel_pct < 15 ? "warn" : "");
+        hrs.set(d.eng_hours === null ? F.dash : d.eng_hours.toFixed(1), "h");
+      },
+    };
+  }
+
+  const PAGES = [["overview", "Overview", overview], ["wind", "Wind", wind], ["steer", "Steer", steer], ["depth", "Depth", depth], ["boat", "Boat", boat], ["engine", "Engine", engine]];
   let page = null, tabs = null, host = null, unUnits = null;
 
   function showPage(id) {

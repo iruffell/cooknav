@@ -397,6 +397,9 @@ class Boat:
         self.tide_m = t[5]
         self.gust_ratio = t[2]
         self.tack_s, self.last_tack, self.mode_sail = 1, -999.0, "direct"
+        # engine: runs only on engine legs; warms up and cools down slowly, burns fuel from a 200 L tank
+        self.rpm, self.eng_temp, self.eng_oil_kpa, self.eng_volts = 0.0, 16.0, 0.0, 12.5
+        self.fuel_lph, self.fuel_pct, self.eng_hours = 0.0, 82.0, 1247.3
         self.apply_route(reset=True)
 
     # ---- route handling
@@ -541,6 +544,24 @@ class Boat:
             self.stw = 0.0
         self.update_derived(dt)
 
+    def _engine(self, dt):
+        on = (not self.arrived) and self.leg_mode() == "engine"
+        k = lambda tau: min(1.0, dt / tau)
+        tgt = 850.0 + self.stw * 190.0 + 18.0 * math.sin(self.t * 1.3) if on else 0.0
+        self.rpm += (tgt - self.rpm) * k(3.0 if on else 4.0)
+        if self.rpm < 20:
+            self.rpm = 0.0
+        run = self.rpm > 0
+        wt = 14.5
+        self.eng_temp += ((84.0 + 2.0 * math.sin(self.t / 40.0) if run else wt) - self.eng_temp) * k(150.0 if run else 600.0)
+        self.eng_oil_kpa = 80.0 + 300.0 * min(1.0, self.rpm / 2400.0) if run else 0.0
+        self.eng_volts += ((13.9 + 0.1 * math.sin(self.t / 7.0) if run else 12.5) - self.eng_volts) * k(8.0)
+        self.fuel_lph = 0.6 + 0.9 * (self.rpm / 1000.0) ** 2 if run else 0.0
+        if dt:
+            self.fuel_pct = max(0.0, self.fuel_pct - self.fuel_lph * dt / 3600.0 / 200.0 * 100.0)
+            if run:
+                self.eng_hours += dt / 3600.0
+
     def update_derived(self, dt):
         t = self.t
         cur_e = self.cur_kn * math.sin(rad(self.cur_to))
@@ -570,7 +591,7 @@ class Boat:
         side = 1.0 if wrap180(self.awa) > 0 else -1.0
         self.roll = side * min(25.0, self.aws * 0.5) + 3.0 * math.sin(t * 0.7)
         self.pitch = 1.5 * math.sin(t * 0.9 + 0.5)
-        self.rpm = 1500 + self.stw * 140 + 20 * math.sin(t) if not self.arrived else 800
+        self._engine(dt)
         self.depth_m = max(1.0, 14.0 + 7.0 * math.sin(t / 90.0) + 0.15 * math.sin(t * 1.7) + self.tide_m)
         self.water_temp_c = 14.5 + 0.2 * math.sin(t / 300.0)
         self.air_temp_c = 17.0 + 0.5 * math.sin(t / 200.0)
@@ -1283,6 +1304,13 @@ class Encoders:
     def engine(self, b):
         return 127488, 2, u8(0) + u16(b.rpm * 4) + NA16 + b"\x7f" + NA16
 
+    def engine_dynamic(self, b):
+        """127489 engine parameters, dynamic (fast packet, 26 bytes)."""
+        run = b.rpm > 0
+        return 127489, 2, (u8(0) + u16(b.eng_oil_kpa * 10) + u16((b.eng_temp + 8.0) * 10 + 2731.5) + u16((b.eng_temp + 273.15) * 100) +
+                           s16(b.eng_volts * 100) + s16(b.fuel_lph * 10) + u32(b.eng_hours * 3600) + NA16 + NA16 + b"\xff" +
+                           struct.pack("<HH", 0, 0) + struct.pack("<bb", 20 if run else 0, 0x7F))
+
     def direction_data(self, b):
         """130577: carries set & drift (the current), plus COG/SOG/heading/STW."""
         return 130577, 2, pack_bits([
@@ -1412,6 +1440,10 @@ def sentences(b, which):
                     b.pressure_hpa * 0.02953, b.pressure_hpa / 1000.0, b.air_temp_c, b.water_temp_c)),
                 nmea("YXXDR,A,%.1f,D,ROLL,A,%.1f,D,PITCH" % (b.roll, b.pitch)),
                 nmea("ERRSA,%.1f,A,,V" % b.rudder)]
+    if which == "engine":
+        return [nmea("IIRPM,E,0,%.0f,100.0,A" % b.rpm),
+                nmea("IIXDR,C,%.1f,C,ENGTEMP,P,%.0f,P,ENGOIL,U,%.2f,V,ALTV,V,%.1f,L,FUELRATE,V,%.1f,P,FUEL,G,%.1f,H,ENGHRS" % (
+                    b.eng_temp, b.eng_oil_kpa * 1000.0, b.eng_volts, b.fuel_lph, b.fuel_pct, b.eng_hours))]
     return []
 
 
@@ -1460,7 +1492,7 @@ def snapshot():
         return {
             "boat": {"lat": b.lat, "lon": b.lon, "hdg": b.hdg_mag, "hdg_true": b.hdg_true, "cog": b.cog,
                      "sog": b.sog, "stw": b.stw, "awa": b.awa, "aws": b.aws, "twd": b.twd, "tws": b.tws,
-                     "depth": b.depth_m, "rudder": b.rudder, "wp": b.idx, "arrived": b.arrived,
+                     "depth": b.depth_m, "rudder": b.rudder, "wp": b.idx, "arrived": b.arrived, "rpm": b.rpm, "eng_temp": b.eng_temp, "fuel_pct": b.fuel_pct,
                      "cur_kn": b.cur_kn, "cur_to": b.cur_to},
             "env": {"source": Api.store.cfg["weather"]["source"], "live": live, "error": env.error},
             "ais": [{"mmsi": t["mmsi"], "name": t["name"], "cls": t["cls"], "type": t["type"], "real": t["real"],
@@ -1608,11 +1640,11 @@ def main():
         ("wind_app", 0.10, lambda b: enc.wind(b, "apparent")),
         ("wind_tru", 0.50, lambda b: enc.wind(b, "true_boat")),
         ("wind_n", 0.50, lambda b: enc.wind(b, "true")),
-        ("attitude", 0.10, enc.attitude), ("rudder", 0.10, enc.rudder), ("engine", 0.10, enc.engine),
+        ("attitude", 0.10, enc.attitude), ("rudder", 0.10, enc.rudder), ("engine", 0.10, enc.engine), ("engine2", 1.00, enc.engine_dynamic),
         ("stw", 1.00, enc.stw), ("depth", 1.00, enc.depth), ("gnss", 1.00, enc.gnss),
         ("dirdata", 1.00, enc.direction_data), ("var", 5.00, enc.variation), ("env", 2.50, enc.environment),
     ]
-    n0183 = [("pos", 1.0), ("heading", 0.5), ("wind", 0.5), ("env", 1.0)]
+    n0183 = [("pos", 1.0), ("heading", 0.5), ("wind", 0.5), ("env", 1.0), ("engine", 1.0)]
     due = {name: 0.0 for name, _, _ in n2k}
     due.update({"0183:" + n: 0.0 for n, _ in n0183})
     due["claim"] = 0.0

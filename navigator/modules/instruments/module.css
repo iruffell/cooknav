@@ -20,6 +20,7 @@
 .in-boat { grid-template-columns:repeat(3,minmax(0,1fr)); grid-template-rows:minmax(0,1.5fr) minmax(0,1fr) minmax(0,1fr); }
 .in-boat .heel { grid-row:1; grid-column:1/3; background:var(--panel); border:1px solid var(--line); border-radius:8px; display:flex; align-items:center; justify-content:center; min-height:0; }
 .in-boat .heel svg { width:100%; height:100%; }
+.in-engine .heel.rpm { grid-column:1/4; }
 @container pane (max-width:900px) {
   .in-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:repeat(6,minmax(0,1fr)); }
   .in-wind { grid-template-columns:1fr; grid-template-rows:minmax(0,1.2fr) minmax(0,1fr) minmax(0,.6fr); } .in-wind .dial { grid-row:auto; }
@@ -28,4 +29,5 @@
   /* boat: heel picture across the top, the six readouts in two columns below (scrolls if the screen is very short) */
   .in-boat { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(150px,1.3fr) repeat(3,minmax(84px,1fr)); overflow-y:auto; }
   .in-boat .heel { grid-row:auto; grid-column:1/-1; }
+  .in-engine .heel.rpm { grid-column:1/-1; }
 }

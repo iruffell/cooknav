@@ -38,6 +38,13 @@
 .ch-tgt .tg-grid { display:grid; grid-template-columns:auto 1fr; gap:3px 12px; font:12px var(--mono); }
 .ch-tgt .tg-grid span { color:var(--dim); } .ch-tgt .tg-grid b { font-weight:600; text-align:right; overflow-wrap:anywhere; }
 .ch-tgt .acts { display:flex; gap:6px; margin-top:8px; }
+.ch-eng { position:absolute; left:50%; top:138px; transform:translateX(-50%); display:flex; gap:12px; align-items:baseline; white-space:nowrap; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:999px; padding:5px 16px; font-size:15px; font-variant-numeric:tabular-nums; pointer-events:none; z-index:2; }
+.ch-eng b { color:var(--acc); letter-spacing:.06em; font-size:12px; }
+.ch-eng i { font-style:normal; color:var(--dim); font-size:11px; margin-left:2px; }
+.ch-eng .bad { color:var(--bad); }
+.ch-eng.bad { border-color:var(--bad); }
+@container pane (max-width:700px) { .ch-eng { gap:8px; padding:4px 10px; font-size:13px; } .ch-eng span:nth-of-type(n+4) { display:none; } }
+.ch-eng[hidden] { display:none !important; }
 .ch-move { position:absolute; left:50%; bottom:64px; transform:translateX(-50%); background:var(--panel); border:1px solid var(--acc,#4af); padding:8px 12px; border-radius:10px; display:flex; gap:10px; align-items:center; font-weight:600; z-index:5; }
 .ch-panel[hidden], .ch-nopos[hidden], .ch-move[hidden] { display:none !important; }
 .ch-legend { position:absolute; right:10px; bottom:26px; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font:11px var(--mono); pointer-events:none; }

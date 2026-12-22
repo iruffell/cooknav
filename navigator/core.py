@@ -45,6 +45,9 @@ WEB = os.path.join(HERE, "web")
 MODULES = os.path.join(HERE, "modules")
 R_NM = 3440.065            # earth radius, nautical miles
 STALE_S = 10.0             # sensor value older than this is reported as missing
+# engine values carried in $--XDR by the simulator: transducer name -> (field, scale to the unit shown in the UI)
+ENGINE_XDR = {"ENGTEMP": ("eng_temp", 1.0), "ENGOIL": ("eng_oil", 0.001), "ALTV": ("eng_volts", 1.0),
+              "FUELRATE": ("fuel_rate", 1.0), "FUEL": ("fuel_pct", 1.0), "ENGHRS": ("eng_hours", 1.0)}
 POS_STALE_S = 5.0
 
 TILE_LAYERS = {
@@ -581,6 +584,12 @@ class Core:
                 self.put("roll", v)
             elif name == "PITCH":
                 self.put("pitch", v)
+            elif name in ENGINE_XDR and v is not None:      # engine data carried in XDR (name -> key, scale)
+                self.put(ENGINE_XDR[name][0], v * ENGINE_XDR[name][1])
+
+    def _s_RPM(self, f):                                  # $--RPM,E,<n>,<rpm>,<pitch %>,A
+        if len(f) > 2 and f[0] == "E" and (f[4:5] != ["V"]):
+            self.put("rpm", fnum(f[2]))
 
     def _s_RSA(self, f):
         self.put("rudder", fnum(f[0]))
@@ -921,6 +930,7 @@ class Core:
         d = {k: g(k, POS_STALE_S if k in ("lat", "lon", "sog", "cog") else STALE_S) for k in
              ("lat", "lon", "sog", "cog", "hdg_mag", "hdg_true", "stw", "awa", "aws", "twa", "tws",
               "depth", "water_temp", "air_temp", "pressure", "roll", "pitch", "rudder", "var", "sats",
+              "rpm", "eng_temp", "eng_oil", "eng_volts", "fuel_rate", "fuel_pct", "eng_hours",
               "hdop", "fix", "utc")}
         self.damp(d)
         if d["hdg_true"] is None and d["hdg_mag"] is not None and d["var"] is not None:
