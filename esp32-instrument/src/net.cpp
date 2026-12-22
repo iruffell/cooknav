@@ -1,7 +1,7 @@
 #include "data.h"
 #include "config.h"
 #include <WiFi.h>
-#include <ESPmDNS.h>
+#include <WiFiUdp.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
@@ -55,12 +55,54 @@ void saveSettings() {
     prefs.end();
 }
 
-// "name.local" is resolved with mDNS (lwIP's DNS does not do .local); anything else through normal DNS.
+// Minimal mDNS "A" lookup for name.local (ESPmDNS::queryHost can block for good).  Asks for a unicast reply so the answer
+// arrives on our own UDP socket; waits at most `timeoutMs`.
+bool mdnsLookup(const String& name, IPAddress& out, uint32_t timeoutMs) {
+    WiFiUDP udp;
+    if (!udp.begin(5355)) return false;
+    uint8_t q[128]; int n = 0;
+    q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 1; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 0; q[n++] = 0;
+    String labels[2] = {name, "local"};
+    for (auto& l : labels) { if (l.length() > 60) { udp.stop(); return false; } q[n++] = l.length(); memcpy(q + n, l.c_str(), l.length()); n += l.length(); }
+    q[n++] = 0; q[n++] = 0; q[n++] = 1; q[n++] = 0x80; q[n++] = 1;          // type A, class IN + unicast-response bit
+    udp.beginPacket(IPAddress(224, 0, 0, 251), 5353); udp.write(q, n); udp.endPacket();
+    uint32_t t0 = millis(), lastTx = t0;
+    while (millis() - t0 < timeoutMs) {
+        int len = udp.parsePacket();
+        if (len > 12 && len < 512) {
+            uint8_t b[512]; len = udp.read(b, sizeof b);
+            int an = (b[6] << 8) | b[7], p = 12;
+            for (int i = 0; i < (b[4] << 8 | b[5]) && p < len; i++) {            // skip questions
+                while (p < len && b[p]) p += (b[p] & 0xC0) == 0xC0 ? 2 : b[p] + 1;
+                p += (p < len && (b[p] & 0xC0) == 0xC0) ? 2 : 1; p += 4;
+            }
+            for (int i = 0; i < an && p + 10 < len; i++) {
+                if ((b[p] & 0xC0) == 0xC0) p += 2; else { while (p < len && b[p]) p += b[p] + 1; p++; }
+                int type = (b[p] << 8) | b[p + 1], rd = (b[p + 8] << 8) | b[p + 9]; p += 10;
+                if (type == 1 && rd == 4 && p + 4 <= len) { out = IPAddress(b[p], b[p + 1], b[p + 2], b[p + 3]); udp.stop(); return true; }
+                p += rd;
+            }
+        } else if (millis() - lastTx > 700) {                                    // resend the question now and then
+            udp.beginPacket(IPAddress(224, 0, 0, 251), 5353); udp.write(q, n); udp.endPacket(); lastTx = millis();
+        }
+        delay(10);
+    }
+    udp.stop();
+    return false;
+}
+
+// "name.local" through mDNS (lwIP's DNS does not do .local); anything else through normal DNS.  A resolved address is
+// kept in flash and used again if a later lookup fails.
 bool resolveCore() {
     if (host.endsWith(".local")) {
-        String n = host.substring(0, host.length() - 6);
-        IPAddress ip = MDNS.queryHost(n, 2000);
-        if (ip != IPAddress((uint32_t)0)) { coreIp = ip; return true; }
+        IPAddress ip;
+        if (mdnsLookup(host.substring(0, host.length() - 6), ip, 3000)) {
+            coreIp = ip;
+            Preferences p; p.begin("cooknav", false); p.putUInt("lastip", (uint32_t)ip); p.end();
+            return true;
+        }
+        Preferences p; p.begin("cooknav", true); uint32_t last = p.getUInt("lastip", 0); p.end();
+        if (last) { coreIp = IPAddress(last); CONSOLE.println("mDNS failed, using the last known address"); return true; }
         return false;
     }
     IPAddress ip;
@@ -112,7 +154,6 @@ void netTask(void*) {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname("cooknav-display");
     WiFi.setAutoReconnect(true);
-    bool mdnsUp = false;
     for (;;) {
         if (WiFi.status() != WL_CONNECTED) {
             inst.connected = false; inst.alive = false;
@@ -127,7 +168,6 @@ void netTask(void*) {
             while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) vTaskDelay(pdMS_TO_TICKS(250));
             if (WiFi.status() != WL_CONNECTED) { WiFi.disconnect(); vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
             CONSOLE.printf("Wi-Fi up, %s\n", WiFi.localIP().toString().c_str());
-            if (!mdnsUp) mdnsUp = MDNS.begin("cooknav-display");
             lastResolve = 0; coreIp = IPAddress((uint32_t)0);
         }
         inst.connected = true;
@@ -143,9 +183,11 @@ void netTask(void*) {
         if (http.begin(coreIp.toString(), port, "/api/lite")) {
             int code = http.GET();
             if (code == 200) {
+                String body = http.getString();                      // read it all first: a partial read is easier to diagnose
                 JsonDocument doc;
-                DeserializationError err = deserializeJson(doc, http.getStream());
-                if (!err) parse(doc); else { setStatus("bad data"); CONSOLE.printf("json: %s\n", err.c_str()); }
+                DeserializationError err = deserializeJson(doc, body);
+                if (!err) parse(doc);
+                else { setStatus("bad data"); CONSOLE.printf("json: %s (got %u of %d bytes)\n", err.c_str(), (unsigned)body.length(), http.getSize()); }
             } else {
                 setStatus(code > 0 ? "core error" : "core unreachable");
                 if (code <= 0) coreIp = IPAddress((uint32_t)0);       // look it up again
