@@ -39,7 +39,7 @@ Settings are kept in the device's flash. Over the serial console (115200 baud):
 ```
 wifi <ssid> <password>     saves and reboots
 host cooknav.local         core hostname (mDNS .local names work) or IP; default cooknav.local
-port 8090
+port 80                   (default)
 status
 reboot
 ```

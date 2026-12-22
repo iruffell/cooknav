@@ -53,6 +53,6 @@
 #define SWIPE_MIN_PX 70
 #define AUTO_PAGE_MS 0              // >0 = rotate pages automatically every n ms
 #define DEFAULT_CORE_HOST "cooknav.local"
-#define DEFAULT_CORE_PORT 8090
+#define DEFAULT_CORE_PORT 80
 
 #endif
