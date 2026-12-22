@@ -40,7 +40,7 @@ sensors while the boat is on the hard.
   (`/api/route`) and sails it (optionally starting from the boat's position) as a stop-at-end simulation.
   *Send route to Cook Navigator* does the reverse: it posts the simulator's route to the core's `/api/route`, so it
   becomes the active route on the chart (the simulator proxies it as `POST /api/core/route`).
-* **Engine data**: on engine legs the simulator runs a diesel (RPM, coolant temperature, oil pressure, alternator voltage, fuel rate, fuel level, hours) and sends it as `$IIRPM` plus `$IIXDR` (ENGTEMP, ENGOIL, ALTV, FUELRATE, FUEL, ENGHRS) on the NMEA 0183 feed and as PGN 127488/127489. The core exposes it in `/api/state`; the chart shows an engine readout while it runs and Instruments has an Engine page (RPM gauge, temperatures, pressures, fuel).
+* **Engine data**: on engine legs the simulator runs a diesel (RPM, coolant temperature, oil pressure, alternator voltage, fuel rate, fuel level, hours) and sends it as `$IIRPM` plus `$IIXDR` (ENGTEMP, ENGOIL, ALTV, FUELRATE, FUEL, ENGHRS) on the NMEA 0183 feed and as PGN 127488/127489. The core exposes it in `/api/state` and logs it to the History database (explorer series: engine speed, coolant, oil pressure, voltage, fuel rate, fuel level); the chart shows an engine readout while it runs and Instruments has an Engine page (RPM gauge, temperatures, pressures, fuel).
 * **Damping**: speeds and wind are exponentially smoothed in the core (default 4 s, set in Settings, 0 = off) so noisy sensors read steadily.
 * **Alarms** for shallow water, cross-track error and AIS collision risk; Night / Day / Red themes;
   configurable units.

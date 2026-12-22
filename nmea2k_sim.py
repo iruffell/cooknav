@@ -549,7 +549,7 @@ class Boat:
         k = lambda tau: min(1.0, dt / tau)
         tgt = 850.0 + self.stw * 190.0 + 18.0 * math.sin(self.t * 1.3) if on else 0.0
         self.rpm += (tgt - self.rpm) * k(3.0 if on else 4.0)
-        if self.rpm < 20:
+        if not on and self.rpm < 20:
             self.rpm = 0.0
         run = self.rpm > 0
         wt = 14.5

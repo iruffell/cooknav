@@ -45,6 +45,12 @@ FIELDS = [
     ("pitch", "FLOAT", "Pitch", "deg", False),
     ("sats", "TINYINT", "Satellites", "", False),
     ("hdop", "FLOAT", "HDOP", "", False),
+    ("rpm", "SMALLINT", "Engine speed", "rpm", False),
+    ("eng_temp", "FLOAT", "Engine coolant temperature", "C", False),
+    ("eng_oil", "FLOAT", "Engine oil pressure", "kPa", False),
+    ("eng_volts", "FLOAT", "Alternator voltage", "V", False),
+    ("fuel_rate", "FLOAT", "Fuel rate", "L/h", False),
+    ("fuel_pct", "FLOAT", "Fuel level", "%", False),
 ]
 COLS = [f[0] for f in FIELDS]
 ANGLE = {f[0] for f in FIELDS if f[4]}
@@ -86,6 +92,8 @@ class History:
         cur = c.cursor()
         cols = ",\n  ".join("%s %s NULL" % (n, t) for n, t, *_ in FIELDS)
         cur.execute("CREATE TABLE IF NOT EXISTS samples (ts DATETIME NOT NULL PRIMARY KEY,\n  %s) ENGINE=InnoDB" % cols)
+        for n, t, *_ in FIELDS:                                   # tables made by older versions: add columns that are new
+            cur.execute("ALTER TABLE samples ADD COLUMN IF NOT EXISTS %s %s NULL" % (n, t))
         cur.execute("CREATE TABLE IF NOT EXISTS events (id INT AUTO_INCREMENT PRIMARY KEY, ts DATETIME NOT NULL, "
                     "level VARCHAR(8) NOT NULL, text VARCHAR(300) NOT NULL, KEY (ts)) ENGINE=InnoDB")
 
