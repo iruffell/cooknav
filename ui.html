@@ -63,9 +63,9 @@
       </select>
     </div>
     <div class="row">
-      <label>Boat speed</label>
-      <select id="speedMode" style="width:90px"><option value="auto">Auto</option><option value="manual">Manual</option></select>
-      <input type="number" id="speed" min="0" max="40" step="0.5" value="6"> <span class="mut">kn</span>
+      <label>Propulsion</label>
+      <select id="speedMode" style="width:90px" title="Sail: polar speed, tacks when the mark is upwind. Engine: fixed speed, straight to the mark."><option value="auto">Sail</option><option value="manual">Engine</option></select>
+      <input type="number" id="speed" min="0" max="40" step="0.5" value="6" title="Engine speed"> <span class="mut">kn</span>
     </div>
     <div class="row">
       <button id="coreRoute" title="Fetch the active route from the Cook Navigator core app and sail it">Run route from Cook Navigator</button>
@@ -213,12 +213,12 @@ function setWx(s) {
 }
 document.querySelectorAll('#wxBtns button').forEach(b => b.onclick = () => setWx(b.dataset.s));
 $('realAis').onchange = () => $('realBox').style.display = $('realAis').checked ? '' : 'none';
-$('speedMode').onchange = () => $('speed').disabled = $('speedMode').value === 'auto';
+$('speedMode').onchange = () => $('speed').disabled = $('speedMode').value === 'auto';   // speed applies to the engine only
 
 function fillForms() {
   $('mode').value = cfg.route.mode;
-  $('speedMode').value = cfg.speed_kn === null ? 'auto' : 'manual';
-  $('speed').value = cfg.speed_kn === null ? 6 : cfg.speed_kn; $('speed').disabled = cfg.speed_kn === null;
+  $('speedMode').value = cfg.propulsion === 'engine' ? 'manual' : 'auto';
+  $('speed').value = cfg.engine_kn; $('speed').disabled = cfg.propulsion !== 'engine';
   setWx(cfg.weather.source);
   $('twd').value = cfg.weather.twd; $('tws').value = cfg.weather.tws;
   $('curKn').value = cfg.weather.cur_kn; $('curDir').value = cfg.weather.cur_dir;
@@ -233,7 +233,7 @@ function collect(restart) {
   const body = {
     restart,
     route: { start: r.start, waypoints: r.waypoints, end: r.end, mode: $('mode').value },
-    speed_kn: $('speedMode').value === 'auto' ? null : parseFloat($('speed').value),
+    propulsion: $('speedMode').value === 'auto' ? 'sail' : 'engine', engine_kn: parseFloat($('speed').value) || 0,
     weather: { source: wxSource, twd: parseFloat($('twd').value), tws: parseFloat($('tws').value),
                cur_kn: parseFloat($('curKn').value), cur_dir: parseFloat($('curDir').value) },
     ais: { sim_count: parseInt($('simCount').value || 0), real_enabled: $('realAis').checked, radius_nm: parseFloat($('radius').value) },

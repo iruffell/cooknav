@@ -96,7 +96,8 @@ DEFAULT_CONFIG = {
         "end": [50.800, -1.300],
         "mode": "loop",                 # loop | reverse | stop
     },
-    "speed_kn": None,                   # None = automatic (depends on wind)
+    "propulsion": "sail",               # sail = polar speed, beats/runs by tacking; engine = fixed speed, straight to the mark
+    "engine_kn": 6.0,                   # speed under engine
     "weather": {"source": "live", "twd": 225.0, "tws": 12.0, "cur_kn": 0.4, "cur_dir": 100.0},
     "ais": {"sim_count": 8, "real_enabled": False, "api_key": "", "radius_nm": 20.0},
     "polar": {"source": "core", "slug": ""},     # core = follow the Cook Navigator core app; boat = own boatpolars.com polar
@@ -132,6 +133,13 @@ def _num(v, lo, hi, name, allow_none=False):
     return float(v)
 
 
+def migrate_config(c):
+    """Older configs: a fixed speed_kn meant motoring."""
+    if c.get("speed_kn") is not None and "propulsion" not in c:
+        c["propulsion"], c["engine_kn"] = "engine", c["speed_kn"]
+    return c
+
+
 def validate_config(c):
     r = c["route"]
     r["start"] = _pt(r.get("start"))
@@ -144,7 +152,10 @@ def validate_config(c):
     r["waypoints"] = [_pt(p) for p in wps]
     if r.get("mode") not in ("loop", "reverse", "stop"):
         raise ValueError("mode must be loop, reverse or stop")
-    c["speed_kn"] = _num(c.get("speed_kn"), 0, 40, "speed_kn", True)
+    c.pop("speed_kn", None)
+    if c.get("propulsion") not in ("sail", "engine"):
+        raise ValueError("propulsion must be sail or engine")
+    c["engine_kn"] = _num(c.get("engine_kn", 6.0), 0, 40, "engine_kn")
     w = c["weather"]
     if w.get("source") not in ("live", "manual"):
         raise ValueError("weather.source must be live or manual")
@@ -174,7 +185,7 @@ class ConfigStore:
         self.cfg = json.loads(json.dumps(DEFAULT_CONFIG))
         if os.path.exists(path):
             try:
-                self.cfg = validate_config(deep_merge(DEFAULT_CONFIG, json.load(open(path))))
+                self.cfg = validate_config(deep_merge(DEFAULT_CONFIG, migrate_config(json.load(open(path)))))
             except (ValueError, OSError, json.JSONDecodeError) as e:
                 print("[config] ignoring %s: %s" % (path, e), flush=True)
 
@@ -444,7 +455,7 @@ class Boat:
         leg and tacks (gybes) at its edges."""
         now = self.t
         pol = self.polars.pol                              # follows the core's choice (or the own pick) live
-        if pol is None or self.store.cfg["speed_kn"] is not None:
+        if pol is None or self.store.cfg["propulsion"] == "engine":     # engine: straight at the mark, no tacking
             self.mode_sail = "direct"
             return bearing, None
         eff = 0.95 + 0.02 * math.sin(self.t / 140.0)       # a crew is never perfectly on the polar
@@ -497,12 +508,12 @@ class Boat:
                 self._advance()
                 tlat, tlon = self.pts[self.idx]
                 bearing, dist = bearing_dist(self.lat, self.lon, tlat, tlon)
-            speed_cfg = self.store.cfg["speed_kn"]
+            engine = self.store.cfg["propulsion"] == "engine"
             hdg_t, polar_v = self.plan_heading(bearing, dist, twd, tws)
             err = wrap180(hdg_t - self.heading)
             target_rudder = clamp(err * 0.4, -25.0, 25.0)   # lower gain: no hunting about the course
-            if speed_cfg is not None:                       # fixed speed = motoring: no sailing, no tacking
-                target_stw = speed_cfg
+            if engine:                                      # motoring: fixed speed, no sailing, no tacking
+                target_stw = self.store.cfg["engine_kn"]
             elif polar_v is not None:                       # sailing: the polar speed at the current wind angle
                 target_stw = polar_v
             else:
