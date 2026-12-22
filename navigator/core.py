@@ -12,6 +12,7 @@ HTTP API (JSON):
     GET  /api/state            latest snapshot          GET  /api/stream      same, as server-sent events
     GET  /api/modules          installed modules        GET  /api/history     recent sensor history
     GET  /api/track            recorded track           GET  /api/route       active route
+    GET  /api/lite             /api/state without AIS/events (small, for microcontroller displays)
     GET  /api/waypoints        saved waypoints          GET  /tiles/<layer>/<z>/<x>/<y>.png   cached tile proxy
     POST /api/route            {points:[{lat,lon,name}], active}
     POST /api/route/goto|add|remove|move|active|clear         POST /api/waypoints | /api/waypoints/delete
@@ -422,6 +423,7 @@ class Core:
         self.cond = threading.Condition()
         self.seq = 0
         self.payload = b"{}"
+        self.lite = b"{}"
         self.f = {}                                   # sensor key -> (value, monotonic ts)
         self.src = {"nmea0183": {"connected": False, "sentences": 0, "last": 0.0,
                                  "host": "%s:%d" % (args.nmea_host, args.nmea_port)}}
@@ -1086,9 +1088,13 @@ class Core:
                         "ais_attr": self.ais_attr},
             }
             payload = json.dumps(snap, separators=(",", ":")).encode()
+            # small copy for tiny clients (e.g. the ESP32 instrument display): no AIS list, events or source info
+            lite = json.dumps({"t": now, "d": d, "nav": nav, "alarms": alarms[:3], "trip_nm": self.trip_nm,
+                               "settings": self.settings, "polar": pc}, separators=(",", ":")).encode()
         with self.cond:
             self.seq += 1
             self.payload = payload
+            self.lite = lite
             self.cond.notify_all()
 
     def run_forever(self):
@@ -1159,6 +1165,8 @@ class Handler(BaseHTTPRequestHandler):
             self._file(safe_join(MODULES, path[9:]))
         elif path == "/api/state":
             self._send(200, c.payload)
+        elif path == "/api/lite":
+            self._send(200, c.lite)
         elif path == "/api/stream":
             self._stream()
         elif path == "/api/modules":
