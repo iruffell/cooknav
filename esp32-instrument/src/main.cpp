@@ -27,9 +27,9 @@ static void handleTouch() {
 }
 
 void setup() {
-    Serial.begin(115200);
+    CONSOLE.begin(115200);
     delay(200);
-    Serial.println("\nCook Navigator instrument display");
+    CONSOLE.println("\nCook Navigator instrument display");
     touch.begin();
     ui_init();
     net_begin();

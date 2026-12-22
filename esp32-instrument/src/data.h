@@ -2,6 +2,13 @@
 #include <Arduino.h>
 #include <math.h>
 
+// This board routes Serial to its native USB port (ARDUINO_USB_CDC_ON_BOOT); the USB-serial chip on the dev cable is UART0.
+#if ARDUINO_USB_CDC_ON_BOOT
+#define CONSOLE Serial0
+#else
+#define CONSOLE Serial
+#endif
+
 // One snapshot of the boat as served by the core's /api/lite.  Missing values are NAN.
 struct Inst {
     uint32_t rxMs = 0;                 // millis() of the last good response (0 = never)

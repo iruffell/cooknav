@@ -126,14 +126,14 @@ void netTask(void*) {
             uint32_t t0 = millis();
             while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) vTaskDelay(pdMS_TO_TICKS(250));
             if (WiFi.status() != WL_CONNECTED) { WiFi.disconnect(); vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
-            Serial.printf("Wi-Fi up, %s\n", WiFi.localIP().toString().c_str());
+            CONSOLE.printf("Wi-Fi up, %s\n", WiFi.localIP().toString().c_str());
             if (!mdnsUp) mdnsUp = MDNS.begin("cooknav-display");
             lastResolve = 0; coreIp = IPAddress((uint32_t)0);
         }
         inst.connected = true;
         if (coreIp == IPAddress((uint32_t)0) || millis() - lastResolve > 300000) {
             setStatus("finding core");
-            if (resolveCore()) { lastResolve = millis(); Serial.printf("core at %s\n", coreIp.toString().c_str()); }
+            if (resolveCore()) { lastResolve = millis(); CONSOLE.printf("core at %s\n", coreIp.toString().c_str()); }
             else { setStatus("core not found"); vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
         }
         uint32_t t0 = millis();
@@ -145,7 +145,7 @@ void netTask(void*) {
             if (code == 200) {
                 JsonDocument doc;
                 DeserializationError err = deserializeJson(doc, http.getStream());
-                if (!err) parse(doc); else { setStatus("bad data"); Serial.printf("json: %s\n", err.c_str()); }
+                if (!err) parse(doc); else { setStatus("bad data"); CONSOLE.printf("json: %s\n", err.c_str()); }
             } else {
                 setStatus(code > 0 ? "core error" : "core unreachable");
                 if (code <= 0) coreIp = IPAddress((uint32_t)0);       // look it up again
@@ -161,27 +161,27 @@ void netTask(void*) {
 
 void net_begin() {
     loadSettings();
-    Serial.printf("core: %s:%u, Wi-Fi: %s\n", host.c_str(), port, ssid.isEmpty() ? "(not set)" : ssid.c_str());
+    CONSOLE.printf("core: %s:%u, Wi-Fi: %s\n", host.c_str(), port, ssid.isEmpty() ? "(not set)" : ssid.c_str());
     xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
 }
 
 // Serial console (115200): wifi <ssid> <password> | host <name-or-ip> | port <n> | status | reboot
 void net_serial_poll() {
     static String line;
-    while (Serial.available()) {
-        char c = Serial.read();
+    while (CONSOLE.available()) {
+        char c = CONSOLE.read();
         if (c != '\n' && c != '\r') { if (line.length() < 160) line += c; continue; }
         line.trim();
         if (line.startsWith("wifi ")) {
             String r = line.substring(5); r.trim();
             int sp = r.indexOf(' ');
             ssid = sp < 0 ? r : r.substring(0, sp); pass = sp < 0 ? "" : r.substring(sp + 1);
-            saveSettings(); Serial.println("saved Wi-Fi, rebooting"); delay(300); ESP.restart();
-        } else if (line.startsWith("host ")) { host = line.substring(5); host.trim(); saveSettings(); coreIp = IPAddress((uint32_t)0); Serial.printf("host = %s\n", host.c_str()); }
-        else if (line.startsWith("port ")) { port = line.substring(5).toInt(); saveSettings(); Serial.printf("port = %u\n", port); }
+            saveSettings(); CONSOLE.println("saved Wi-Fi, rebooting"); delay(300); ESP.restart();
+        } else if (line.startsWith("host ")) { host = line.substring(5); host.trim(); saveSettings(); coreIp = IPAddress((uint32_t)0); CONSOLE.printf("host = %s\n", host.c_str()); }
+        else if (line.startsWith("port ")) { port = line.substring(5).toInt(); saveSettings(); CONSOLE.printf("port = %u\n", port); }
         else if (line == "reboot") ESP.restart();
-        else if (line == "status") Serial.printf("wifi=%s ip=%s core=%s:%u (%s) status=%s alive=%d\n", ssid.c_str(), WiFi.localIP().toString().c_str(), host.c_str(), port, coreIp.toString().c_str(), inst.status, inst.alive);
-        else if (line.length()) Serial.println("commands: wifi <ssid> <password> | host <name-or-ip> | port <n> | status | reboot");
+        else if (line == "status") CONSOLE.printf("wifi=%s ip=%s core=%s:%u (%s) status=%s alive=%d\n", ssid.c_str(), WiFi.localIP().toString().c_str(), host.c_str(), port, coreIp.toString().c_str(), inst.status, inst.alive);
+        else if (line.length()) CONSOLE.println("commands: wifi <ssid> <password> | host <name-or-ip> | port <n> | status | reboot");
         line = "";
     }
 }
