@@ -95,9 +95,9 @@ DEFAULT_CONFIG = {
         "waypoints": [[50.800, -1.250], [50.785, -1.250], [50.785, -1.300]],
         "end": [50.800, -1.300],
         "mode": "loop",                 # loop | reverse | stop
+        "legs": [],                     # per point: "sail" (polar, tacks) or "engine" (fixed speed, straight); [0] = closing leg of a loop
     },
-    "propulsion": "sail",               # sail = polar speed, beats/runs by tacking; engine = fixed speed, straight to the mark
-    "engine_kn": 6.0,                   # speed under engine
+    "engine_kn": 6.0,                   # speed on engine legs (route.legs[i] = "sail" | "engine": how the boat reaches point i)
     "weather": {"source": "live", "twd": 225.0, "tws": 12.0, "cur_kn": 0.4, "cur_dir": 100.0},
     "ais": {"sim_count": 8, "real_enabled": False, "api_key": "", "radius_nm": 20.0},
     "polar": {"source": "core", "slug": ""},     # core = follow the Cook Navigator core app; boat = own boatpolars.com polar
@@ -137,6 +137,9 @@ def migrate_config(c):
     """Older configs: a fixed speed_kn meant motoring."""
     if c.get("speed_kn") is not None and "propulsion" not in c:
         c["propulsion"], c["engine_kn"] = "engine", c["speed_kn"]
+    if c.get("propulsion") in ("sail", "engine") and not c.get("route", {}).get("legs"):    # whole-trip setting -> every leg
+        c.setdefault("route", {})["legs"] = [c["propulsion"]] * 202
+    c.pop("propulsion", None)
     return c
 
 
@@ -153,8 +156,9 @@ def validate_config(c):
     if r.get("mode") not in ("loop", "reverse", "stop"):
         raise ValueError("mode must be loop, reverse or stop")
     c.pop("speed_kn", None)
-    if c.get("propulsion") not in ("sail", "engine"):
-        raise ValueError("propulsion must be sail or engine")
+    n = 1 + len(r["waypoints"]) + (1 if r["end"] else 0)
+    legs = [x if x in ("sail", "engine") else "sail" for x in (r.get("legs") or [])][:n]
+    r["legs"] = legs + ["sail"] * (n - len(legs))
     c["engine_kn"] = _num(c.get("engine_kn", 6.0), 0, 40, "engine_kn")
     w = c["weather"]
     if w.get("source") not in ("live", "manual"):
@@ -416,6 +420,12 @@ class Boat:
         self.sog = self.cog = None
         self.update_derived(0.0)
 
+    def leg_mode(self):
+        """'sail' or 'engine' for the leg being sailed (a reverse run uses each leg's setting both ways)."""
+        legs = self.store.cfg["route"].get("legs") or []
+        k = self.idx + 1 if (self.mode == "reverse" and self.dir < 0) else self.idx
+        return legs[k] if 0 <= k < len(legs) else "sail"
+
     def _advance(self):
         self.leg_from = (self.lat, self.lon)
         self.mode_sail = "direct"
@@ -455,7 +465,7 @@ class Boat:
         leg and tacks (gybes) at its edges."""
         now = self.t
         pol = self.polars.pol                              # follows the core's choice (or the own pick) live
-        if pol is None or self.store.cfg["propulsion"] == "engine":     # engine: straight at the mark, no tacking
+        if pol is None or self.leg_mode() == "engine":     # engine: straight at the mark, no tacking
             self.mode_sail = "direct"
             return bearing, None
         eff = 0.95 + 0.02 * math.sin(self.t / 140.0)       # a crew is never perfectly on the polar
@@ -508,7 +518,7 @@ class Boat:
                 self._advance()
                 tlat, tlon = self.pts[self.idx]
                 bearing, dist = bearing_dist(self.lat, self.lon, tlat, tlon)
-            engine = self.store.cfg["propulsion"] == "engine"
+            engine = self.leg_mode() == "engine"
             hdg_t, polar_v = self.plan_heading(bearing, dist, twd, tws)
             err = wrap180(hdg_t - self.heading)
             target_rudder = clamp(err * 0.4, -25.0, 25.0)   # lower gain: no hunting about the course

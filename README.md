@@ -32,7 +32,7 @@ sensors while the boat is on the hard.
   Settings → *Boat polar* looks boats up on boatpolars.com (ORC certificate data), downloads the polar as CSV
   (`polars/<boat>.csv`, also at `/api/polar/csv`) and makes it the active polar. The simulator follows it: it sails to
   the polar speed, beats upwind by tacking inside a corridor around the leg, and gybes on deep downwind legs
-  (choose Propulsion: Engine in the simulator UI to motor at a fixed speed in a straight line, no tacking).
+  (each route leg can be set to Sail or Engine in the simulator UI; an engine leg runs at a fixed speed in a straight line, no tacking).
   By default the simulator fetches the active polar from the core over REST (`--core-url`, default
   `http://localhost:8090`, `/api/polar` and `/api/polar/csv`) and follows changes within ~5 s; its own UI (port 8080,
   *Boat polar*) can instead pick an own boat from boatpolars.com. If the core is unreachable it falls back to the shared

@@ -63,10 +63,11 @@
       </select>
     </div>
     <div class="row">
-      <label>Propulsion</label>
-      <select id="speedMode" style="width:90px" title="Sail: polar speed, tacks when the mark is upwind. Engine: fixed speed, straight to the mark."><option value="auto">Sail</option><option value="manual">Engine</option></select>
-      <input type="number" id="speed" min="0" max="40" step="0.5" value="6" title="Engine speed"> <span class="mut">kn</span>
+      <label>Engine speed</label>
+      <input type="number" id="speed" min="0" max="40" step="0.5" value="6" title="Speed on engine legs"> <span class="mut">kn</span>
+      <button id="allSail" class="x" title="Sail every leg">⛵ all</button> <button id="allEng" class="x" title="Engine every leg">⚙ all</button>
     </div>
+
     <div class="row">
       <button id="coreRoute" title="Fetch the active route from the Cook Navigator core app and sail it">Run route from Cook Navigator</button>
       <label class="mut" style="width:auto"><input type="checkbox" id="coreFromBoat"> start from boat</label>
@@ -133,6 +134,7 @@ const map = L.map('map').setView([50.79, -1.275], 12);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
 L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenSeaMap' }).addTo(map);
 const routeLine = L.polyline([], { color: '#2fa8e0', weight: 3, dashArray: '8 6' }).addTo(map);
+const engineLines = L.layerGroup().addTo(map);      // legs run under engine are drawn solid orange
 let ptMarkers = [], boatMarker = null, trail = L.polyline([], { color: '#ffd24a', weight: 2, opacity: .8 }).addTo(map);
 const aisMarkers = new Map();
 
@@ -155,29 +157,49 @@ function redraw() {
   const r = cfg.route;
   const add = (pos, label, cls, onMove) => {
     const m = L.marker(pos, { icon: ptIcon(label, cls), draggable: true }).addTo(map);
-    m.on('drag', () => { const ll = m.getLatLng(); onMove([ll.lat, ll.lng]); routeLine.setLatLngs(allPoints()); renderTable(); });
+    m.on('drag', () => { const ll = m.getLatLng(); onMove([ll.lat, ll.lng]); routeLine.setLatLngs(allPoints()); drawEngineLegs(); renderTable(); });
     ptMarkers.push(m);
   };
   if (r.start) add(r.start, 'S', 's', p => r.start = p);
   r.waypoints.forEach((p, i) => add(p, i + 1, '', q => r.waypoints[i] = q));
   if (r.end) add(r.end, 'E', 'e', p => r.end = p);
   routeLine.setLatLngs(r.mode === 'loop' && r.end ? [...allPoints(), r.start] : allPoints());
+  drawEngineLegs();
   renderTable();
 }
+
+function drawEngineLegs() {
+  engineLines.clearLayers();
+  const P = allPoints(), G = legs();
+  for (let k = 1; k < P.length; k++) if (G[k] === 'engine') L_seg(P[k - 1], P[k]);
+  if (cfg.route.mode === 'loop' && cfg.route.end && G[0] === 'engine') L_seg(P[P.length - 1], P[0]);
+}
+function L_seg(a, b) { L.polyline([a, b], { color: '#ff9f1c', weight: 4 }).addTo(engineLines); }
 
 function renderTable() {
   const r = cfg.route, rows = [];
   const mv = (k, tag) => `<button class="x${moving && moving.k === k ? ' on' : ''}" title="Move ${tag}: then click the map" onclick="startMove('${k}')">⌖</button> `;
-  const row = (tag, p, del, k) => `<tr><td><b>${tag}</b></td><td>${p ? p[0].toFixed(5) : '–'}</td><td>${p ? p[1].toFixed(5) : '–'}</td><td>${p ? mv(k, tag) : ''}${del || ''}</td></tr>`;
-  rows.push(row('Start', r.start, '', 's'));
-  r.waypoints.forEach((p, i) => rows.push(row('WP' + (i + 1), p, `<button class="x" onclick="delWp(${i})">✕</button>`, 'w' + i)));
-  rows.push(row('End', r.end, r.end ? `<button class="x" onclick="cfg.route.end=null;redraw()">✕</button>` : '', 'e'));
+  const G = legs(), lg = i => `<button class="x" title="${G[i] === 'engine' ? 'Engine' : 'Sail'} to this point: click to change" onclick="toggleLeg(${i})">${G[i] === 'engine' ? '⚙' : '⛵'}</button>`;
+  const row = (tag, p, del, k, leg) => `<tr><td><b>${tag}</b></td><td>${p ? p[0].toFixed(5) : '–'}</td><td>${p ? p[1].toFixed(5) : '–'}</td><td>${leg || ''}</td><td>${p ? mv(k, tag) : ''}${del || ''}</td></tr>`;
+  rows.push(row('Start', r.start, '', 's', r.mode === 'loop' && r.end ? lg(0) : ''));
+  r.waypoints.forEach((p, i) => rows.push(row('WP' + (i + 1), p, `<button class="x" onclick="delWp(${i})">✕</button>`, 'w' + i, lg(i + 1))));
+  rows.push(row('End', r.end, r.end ? `<button class="x" onclick="delEnd()">✕</button>` : '', 'e', r.end ? lg(G.length - 1) : ''));
   $('pts').innerHTML = rows.join('');
   $('ptsSum').textContent = 'Route points (' + ((r.start ? 1 : 0) + r.waypoints.length + (r.end ? 1 : 0)) + ')';
 }
 $('ptsBox').open = localStorage.getItem('ptsOpen') !== '0';
 $('ptsBox').ontoggle = () => localStorage.setItem('ptsOpen', $('ptsBox').open ? '1' : '0');
-window.delWp = i => { cfg.route.waypoints.splice(i, 1); redraw(); };
+// per-leg propulsion: legs()[i] is how the boat reaches point i (0 = start, the closing leg of a loop)
+function legs() {
+  const r = cfg.route, n = (r.start ? 1 : 0) + r.waypoints.length + (r.end ? 1 : 0), L = (r.legs || []).slice(0, n);
+  while (L.length < n) L.push(L.length ? L[L.length - 1] : 'sail');
+  return r.legs = L;
+}
+window.toggleLeg = i => { const G = legs(); G[i] = G[i] === 'engine' ? 'sail' : 'engine'; redraw(); };
+window.delWp = i => { legs().splice(i + 1, 1); cfg.route.waypoints.splice(i, 1); redraw(); };
+window.delEnd = () => { legs().pop(); cfg.route.end = null; redraw(); };
+$('allSail').onclick = () => { cfg.route.legs = legs().map(() => 'sail'); redraw(); };
+$('allEng').onclick = () => { cfg.route.legs = legs().map(() => 'engine'); redraw(); };
 
 // move a point: pick ⌖ on its row, then click the new position on the map
 let moving = null;
@@ -195,7 +217,7 @@ map.on('click', e => {
   }
   if (mode === 'start') r.start = p;
   else if (mode === 'end') r.end = p;
-  else r.waypoints.push(p);
+  else { const G = legs(), at = 1 + r.waypoints.length; r.waypoints.push(p); G.splice(at, 0, G[at - 1] || 'sail'); }
   redraw();
 });
 
@@ -213,12 +235,10 @@ function setWx(s) {
 }
 document.querySelectorAll('#wxBtns button').forEach(b => b.onclick = () => setWx(b.dataset.s));
 $('realAis').onchange = () => $('realBox').style.display = $('realAis').checked ? '' : 'none';
-$('speedMode').onchange = () => $('speed').disabled = $('speedMode').value === 'auto';   // speed applies to the engine only
 
 function fillForms() {
   $('mode').value = cfg.route.mode;
-  $('speedMode').value = cfg.propulsion === 'engine' ? 'manual' : 'auto';
-  $('speed').value = cfg.engine_kn; $('speed').disabled = cfg.propulsion !== 'engine';
+  $('speed').value = cfg.engine_kn;
   setWx(cfg.weather.source);
   $('twd').value = cfg.weather.twd; $('tws').value = cfg.weather.tws;
   $('curKn').value = cfg.weather.cur_kn; $('curDir').value = cfg.weather.cur_dir;
@@ -232,8 +252,8 @@ function collect(restart) {
   const r = cfg.route;
   const body = {
     restart,
-    route: { start: r.start, waypoints: r.waypoints, end: r.end, mode: $('mode').value },
-    propulsion: $('speedMode').value === 'auto' ? 'sail' : 'engine', engine_kn: parseFloat($('speed').value) || 0,
+    route: { start: r.start, waypoints: r.waypoints, end: r.end, mode: $('mode').value, legs: legs() },
+    engine_kn: parseFloat($('speed').value) || 0,
     weather: { source: wxSource, twd: parseFloat($('twd').value), tws: parseFloat($('tws').value),
                cur_kn: parseFloat($('curKn').value), cur_dir: parseFloat($('curDir').value) },
     ais: { sim_count: parseInt($('simCount').value || 0), real_enabled: $('realAis').checked, radius_nm: parseFloat($('radius').value) },
@@ -251,7 +271,7 @@ async function apply(restart) {
 }
 $('applyRestart').onclick = () => apply(true);
 $('apply').onclick = () => apply(false);
-$('clearWps').onclick = () => { cfg.route.waypoints = []; redraw(); };
+$('clearWps').onclick = () => { const G = legs(); cfg.route.legs = cfg.route.end ? [G[0], G[G.length - 1]] : G.slice(0, 1); cfg.route.waypoints = []; redraw(); };
 $('wxRefresh').onclick = async () => { await fetch('/api/weather/refresh', { method: 'POST' }); toast('Refreshing…'); };
 
 function toast(msg, bad) {
