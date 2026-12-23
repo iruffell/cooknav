@@ -397,6 +397,7 @@ class Boat:
         self.tide_m = t[5]
         self.gust_ratio = t[2]
         self.tack_s, self.last_tack, self.mode_sail = 1, -999.0, "direct"
+        self.land = None               # Land (coastline mask), set by main(); lets beating / running tack away from the shore
         # engine: runs only on engine legs; warms up and cools down slowly, burns fuel from a 200 L tank
         self.rpm, self.eng_temp, self.eng_oil_kpa, self.eng_volts = 0.0, 16.0, 0.0, 12.5
         self.fuel_lph, self.fuel_pct, self.eng_hours = 0.0, 82.0, 1247.3
@@ -462,6 +463,20 @@ class Boat:
         b0, d0 = bearing_dist(*self.leg_from, self.lat, self.lon)
         return d0 * math.sin(rad(b0 - bearing_leg))
 
+    def _water_ahead(self, hdg, reach, clearance=0.04):
+        """Distance (nm, up to reach) that can be sailed on this heading before the land mask says land / too close."""
+        m = self.land.mask if self.land else None
+        if m is None or not m.covers(self.lat, self.lon, 0.5):
+            return reach
+        step, d = 0.03, 0.0
+        while d < reach:
+            d += step
+            la = self.lat + d * math.cos(rad(hdg)) / 60.0
+            lo = self.lon + d * math.sin(rad(hdg)) / (60.0 * math.cos(rad(self.lat)))
+            if not m.is_water(la, lo, clearance):
+                return d - step
+        return reach
+
     def plan_heading(self, bearing, dist, twd, tws):
         """Heading to steer and the polar boat speed.  Sails straight at the mark when it can lay it; when the mark is
         too close to the wind (or too far downwind) it beats / runs on alternate tacks inside a corridor around the
@@ -500,6 +515,16 @@ class Boat:
             self.tack_s = -self.tack_s
             self.last_tack = now
             hdg = wrap360(twd + (self.tack_s * a if m == "beat" else 180.0 - self.tack_s * (180.0 - a)))
+        # land ahead on this tack (about three minutes of sailing)?  go over to the other tack if that has more room
+        if self.land is not None and now - self.last_tack > 12.0:
+            reach = max(0.3, 3.0 * self.stw / 60.0)
+            room = self._water_ahead(hdg, reach)
+            if room < reach:
+                alt = wrap360(twd + (-self.tack_s * a if m == "beat" else 180.0 + self.tack_s * (180.0 - a)))
+                if self._water_ahead(alt, reach) > room:
+                    self.tack_s = -self.tack_s
+                    self.last_tack = now
+                    hdg = alt
         return hdg, pol.speed(tws, wrap180(twd - self.heading)) * eff
 
     def step(self, dt):
@@ -1627,6 +1652,7 @@ def main():
     boat = Boat(store, env, polars)
     ais = AisManager(store, use_land=not args.no_land)
     env.pos_getter = ais.pos_getter = lambda: (boat.lat, boat.lon)
+    boat.land = ais.land
     Api.boat, Api.env, Api.ais, Api.store, Api.polars = boat, env, ais, store, polars
     enc = Encoders()
     fw = FrameWriter(args.src, args.can, args.dump)
