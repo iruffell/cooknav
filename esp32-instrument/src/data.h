@@ -32,8 +32,6 @@ struct Inst {
     float depthAlarm = NAN, xteAlarm = NAN;
 
     float polarPct = NAN, polarTarget = NAN;
-    char alarm[64] = "";               // most urgent alarm text, "" = none
-    bool alarmDanger = false;
 };
 
 constexpr int DEPTH_HIST = 120;        // one point every 5 s = 10 minutes

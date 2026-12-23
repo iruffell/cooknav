@@ -390,15 +390,9 @@ static bool dirty = true;
 
 // ---- header, footer and the "no data" cover
 static void chrome() {
-    bool alarm = inst.alive && inst.alarm[0];
-    if (alarm) {
-        rect(0, 0, W, 40, C(inst.alarmDanger ? T->bad : T->warn));
-        text(inst.alarm, 10, 0, W - 20, 40, F24, C(0x000000), LEFT);
-    } else {
-        text(PAGES[page].title, 14, 0, 240, 40, F24, C(T->dim), LEFT);
-        dot(W / 2 + 40, 20, 6, C(inst.alive ? T->good : T->bad));
-        text(THEMES[themeIdx].name, W - 110, 0, 96, 40, F18, C(T->dim), RIGHT);
-    }
+    text(PAGES[page].title, 14, 0, 240, 40, F24, C(T->dim), LEFT);
+    dot(W / 2 + 40, 20, 6, C(inst.alive ? T->good : T->bad));
+    text(THEMES[themeIdx].name, W - 110, 0, 96, 40, F18, C(T->dim), RIGHT);
     line(0, 41, W, 41, 1, C(T->line), false);
     int gap = 18, x0 = W / 2 - (NPAGES - 1) * gap / 2;
     for (int i = 0; i < NPAGES; i++) dot(x0 + i * gap, 466, i == page ? 5 : 3, C(i == page ? T->fg : T->line));

@@ -21,7 +21,7 @@ the same wiring as the weather display project). Pins are in `include/config.h`.
 | Position | latitude, longitude, SOG, COG, GPS, UTC clock |
 
 Tap the top right corner to cycle **DAY / NIGHT / RED** (night dims the backlight). The page and theme are remembered.
-A banner replaces the page title while the core has a collision or depth alarm. With no data the page is covered by
+Alarms are not shown on the display (the chart and instrument pages show them). With no data the page is covered by
 "NO DATA" and the reason (connecting, core not found, ...).
 
 ## Build and flash

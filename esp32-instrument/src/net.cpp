@@ -133,11 +133,6 @@ void parse(JsonDocument& doc) {
     t.eta = n["eta"].isNull() ? NAN : n["eta"].as<double>();
     t.depthAlarm = num(doc["settings"]["depth_alarm_m"]); t.xteAlarm = num(doc["settings"]["xte_alarm_nm"]);
     t.polarPct = num(doc["polar"]["pct"]); t.polarTarget = num(doc["polar"]["target"]);
-    t.alarm[0] = 0; t.alarmDanger = false;
-    for (JsonObjectConst a : doc["alarms"].as<JsonArrayConst>()) {
-        bool danger = strcmp(a["level"] | "", "danger") == 0;
-        if (t.alarm[0] == 0 || (danger && !t.alarmDanger)) { strlcpy(t.alarm, a["text"] | "", sizeof(t.alarm)); t.alarmDanger = danger; }
-    }
     t.rxMs = millis(); t.alive = true; t.connected = true;
     strlcpy(t.status, "live", sizeof(t.status));
     inst = t;
