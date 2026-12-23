@@ -83,3 +83,5 @@
 .ch-wind .cw-awa::before { content:"AWA"; }
 .ch-wind .cw-twa::before { content:"TWA"; }
 .ch-wind .cw-t span small { font:700 10px var(--font); letter-spacing:.5px; color:var(--dim); margin-left:4px; }
+.ch-ctl .btn.on { background:var(--acc); color:#001018; border-color:var(--acc); }
+.ch-ctl .btn svg { display:block; margin:auto; }

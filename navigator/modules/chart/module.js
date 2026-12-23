@@ -17,7 +17,7 @@
   }
 
   // ---- persistent module state (survives switching screens)
-  const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, mode: "course", rot: 0 }, LS.get("chart.view", {}));
+  const view = Object.assign({ lat: 50.8, lon: -1.3, zoom: 12, follow: true, center: false, mode: "course", rot: 0 }, LS.get("chart.view", {}));
   view.rot = 0;
   const opts = Object.assign({ osm: true, seamark: true, track: true, ais: true, route: true, depth: false, soundings: false, tides: false, currents: false, waves: false, wind: false, weather: false, isobars: false }, LS.get("chart.opts", {}));
   const tiles = new Map();
@@ -228,6 +228,7 @@
           <button class="btn icon" data-a="zout" title="Zoom out">－</button>
           <button class="btn icon" data-a="mode" title="Orientation">N</button>
           <button class="btn icon" data-a="follow" title="Centre on boat">⌖</button>
+          <button class="btn icon" data-a="lock" title="Keep boat centred"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></button>
           <button class="btn icon" data-a="layers" title="Layers">☰</button>
           <button class="btn icon" data-a="route" title="Route">⚑</button>
           <button class="btn icon" data-a="ais" title="AIS targets">⛴</button>
@@ -272,6 +273,7 @@
         if (a === "zin") Chart.zoomBy(1); else if (a === "zout") Chart.zoomBy(-1);
         else if (a === "mode") { view.mode = { north: "course", course: "head", head: "north" }[view.mode]; Chart.syncCtl(); Chart.redraw(); }
         else if (a === "follow") { view.follow = true; Chart.syncCtl(); Chart.redraw(); }
+        else if (a === "lock") { view.center = !view.center; if (view.center) view.follow = true; Chart.syncCtl(); Chart.redraw(); }
         else if (a === "layers") { Chart.layersEl.hidden = !Chart.layersEl.hidden; Chart.routeEl.hidden = Chart.aisEl.hidden = true; Chart.renderLayers(); }
         else if (a === "route") { Chart.routeEl.hidden = !Chart.routeEl.hidden; Chart.layersEl.hidden = Chart.aisEl.hidden = true; Chart.renderRoute(); }
         else if (a === "ais") { Chart.aisEl.hidden = !Chart.aisEl.hidden; Chart.layersEl.hidden = Chart.routeEl.hidden = true; Chart.renderAisList(true); }
@@ -300,7 +302,7 @@
       cancelAnimationFrame(Chart._raf); Chart._raf = 0;
       if (Chart.ro) Chart.ro.disconnect();
       if (Chart.unTheme) Chart.unTheme();
-      LS.set("chart.view", { lat: view.lat, lon: view.lon, zoom: view.zoom, follow: view.follow, mode: view.mode });
+      LS.set("chart.view", { lat: view.lat, lon: view.lon, zoom: view.zoom, follow: view.follow, center: view.center, mode: view.mode });
     },
 
     syncCtl() {
@@ -308,6 +310,8 @@
       m.textContent = { north: "N", course: "C", head: "H" }[view.mode];
       m.title = { north: "North up", course: "Course up", head: "Heading up" }[view.mode];
       f.style.display = view.follow ? "none" : "";
+      const k = $('[data-a="lock"]', Chart.ctl); k.classList.toggle("on", !!view.center);
+      k.title = view.center ? "Boat locked to centre (tap to release)" : "Keep boat centred";
     },
 
     syncLegend() {
@@ -464,7 +468,7 @@
     },
 
     // ---- view maths
-    anchor() { return [Chart.W / 2, Chart.H / 2 + ((view.follow && view.mode !== "north") ? Chart.H * 0.15 : 0)]; },
+    anchor() { return [Chart.W / 2, Chart.H / 2 + ((view.follow && !view.center && view.mode !== "north") ? Chart.H * 0.15 : 0)]; },
     toLocal(sx, sy) {   // screen -> pixel offset from view centre (at current zoom)
       const [ax, ay] = Chart.anchor(), r = G.rad(view.rot), c = Math.cos(r), s = Math.sin(r), x = sx - ax, y = sy - ay;
       return [x * c - y * s, x * s + y * c];
@@ -506,6 +510,7 @@
         }
         const dx = e.offsetX - prev[0], dy = e.offsetY - prev[1];
         if (!moved) { if (Math.hypot(e.offsetX - start[0], e.offsetY - start[1]) < 6) return; moved = true; }
+        if (view.center) return;   // boat locked to the centre: the chart scrolls, dragging doesn't
         view.follow = false; Chart.syncCtl();
         const L = Chart.toLocal(Chart.anchor()[0] - dx, Chart.anchor()[1] - dy), C = px(view.lat, view.lon, view.zoom);
         const c = unpx(C[0] + L[0], C[1] + L[1], view.zoom); view.lat = c[0]; view.lon = c[1];
@@ -595,7 +600,7 @@
     select(mmsi, centre) {
       selected = mmsi; Chart.closePop();
       const t = CN.state && CN.state.ais.find(x => x.mmsi === mmsi);
-      if (centre && t) { view.follow = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); }
+      if (centre && t) { view.follow = false; view.center = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); }
       Chart.buildTgt(); Chart.renderAisList(true); Chart.redraw();
     },
     deselect() { selected = null; Chart.tgtEl.hidden = true; Chart.renderAisList(true); Chart.redraw(); },
@@ -612,7 +617,7 @@
         const b = e.target.closest("button"); if (!b) return;
         const t = CN.state && CN.state.ais.find(x => x.mmsi === selected);
         if (b.dataset.x === "close") Chart.deselect();
-        else if (t && b.dataset.x === "centre") { view.follow = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); Chart.redraw(); }
+        else if (t && b.dataset.x === "centre") { view.follow = false; view.center = false; view.lat = t.lat; view.lon = t.lon; Chart.syncCtl(); Chart.redraw(); }
         else if (t && b.dataset.x === "goto") CN.post("/api/route/goto", { lat: t.lat, lon: t.lon, name: t.name || "AIS" });
       };
       el.hidden = false; Chart._tgtKey = ""; if (CN.state) Chart.fillTgt(CN.state);
