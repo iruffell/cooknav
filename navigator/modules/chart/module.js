@@ -435,6 +435,7 @@
       if (vhf) rows.push(`<div>VHF <b>${esc(/^[\d;,/ ]+$/.test(vhf) ? "Ch " + vhf.replace(/[;,]/g, " / ") : vhf)}</b>${n.vhf ? "" : " <i>(OSM)</i>"}</div>`);
       if (m.phone) rows.push(`<div>Tel <b><a href="tel:${esc(m.phone.replace(/[^+\d]/g, ""))}">${esc(m.phone)}</a></b></div>`);
       if (m.web) rows.push(`<div><a href="${esc(link(m.web))}" target="_blank" rel="noopener">website</a>${m.email ? " · " + esc(m.email) : ""}</div>`);
+      rows.push(`<div><a href="https://www.google.com/search?q=${encodeURIComponent("site:marinas.com " + m.name)}" target="_blank" rel="noopener">Look up on marinas.com ↗</a></div>`);
       if (m.operator) rows.push(`<div>Operator <b>${esc(m.operator)}</b></div>`);
       if (m.berths || m.visitors) rows.push(`<div>Berths <b>${esc(m.berths || "?")}</b>${m.visitors ? " · visitors <b>" + esc(m.visitors) + "</b>" : ""}</div>`);
       if (m.fac && m.fac.length) rows.push(`<div>${m.fac.map(esc).join(" · ")}</div>`);
