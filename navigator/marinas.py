@@ -14,7 +14,7 @@ import urllib.request
 
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
 CELL = 0.5                      # degrees
-TTL = 14 * 86400                # a marina rarely changes; refresh every two weeks
+TTL = 7 * 86400                 # a marina rarely changes; refresh each block once a week (stale data is shown while it refreshes)
 MAX_CELLS = 12                  # more than this and the view is too wide to be useful
 
 # tag -> facility label (value is shown when it is more than a plain yes)
