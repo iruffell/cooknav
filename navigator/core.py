@@ -457,7 +457,7 @@ class Core:
         self.last_hist = 0.0
         self.started = time.time()
         self.marine = MarineData(args.ua)
-        self.marinas = marinalib.Marinas(args.ua, self.data_dir)
+        self.marinas = marinalib.Marinas(args.ua, self.data_dir, os.path.join(HERE, "marinas_seed.json"))
         self.marina_notes = self._file["marina_notes"].load()      # marina id -> {name, lat, lon, vhf, text, user}
         self.history = history.History(args) if args.history else None
         self.alarm_seen = set()

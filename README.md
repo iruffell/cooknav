@@ -24,6 +24,9 @@ sensors while the boat is on the hard.
   from Overpass in 0.5° cells and cached on disk for two weeks) with name, VHF channel, phone, website, berths and facilities where mappers have added
   them. OSM rarely holds approach instructions, so tap a marina → *Add notes* to record your own VHF channel and approach/berthing notes (stored in
   `data/marina_notes.json`, `/api/marinas/notes`; a green dot marks marinas with notes). *Add marina* on an empty spot of the chart creates your own.
+  `navigator/marinas_seed.json` is a bundled snapshot (shown at any zoom from 8, no network needed); regenerate or extend it from an
+  Overpass export (e.g. overpass-turbo.eu: `nwr[leisure=marina]; nwr["seamark:type"=harbour];` → Export → raw OSM data) with
+  `python3 navigator/marinas.py export.json navigator/marinas_seed.json`.
   Marina data is incomplete and **not for navigation**: check the pilot book and the harbour authority.
 * **Split screen**: the ◫ button in the header shows a second page beside the main one (chart + polar, chart + instruments, …; stacked top/bottom on phones and portrait screens). Each side has its own picker in the header (choosing the other side's page swaps them), and the divider between them drags to resize (double-click for 50/50, arrow keys when focused); `#chart+polar` in the URL opens a pair directly and the choice and split position are remembered.
 * **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth

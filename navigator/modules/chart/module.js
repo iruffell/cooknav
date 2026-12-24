@@ -23,7 +23,7 @@
   const tiles = new Map();
   let track = [], route = { points: [], active: 0 }, wpts = [], revSeen = {}, lastCourse = null;
 
-  const MAR_MINZ = 9;
+  const MAR_MINZ = 8;
   const NAVSTAT = ["Under way (engine)", "At anchor", "Not under command", "Restricted manoeuvrability", "Constrained by draught", "Moored", "Aground", "Fishing", "Under way sailing"];
   function typeName(t, kind) {
     const K = { cargo: "Cargo ship", tanker: "Tanker", ferry: "Passenger ferry", sail: "Sailing vessel", motor: "Motor / pleasure craft", fish: "Fishing vessel", tug: "Tug" };
@@ -418,7 +418,6 @@
       if (!Chart._mounted || !Chart.W || !opts.marinas || view.zoom < MAR_MINZ) return;
       const c = [[0, 0], [Chart.W, 0], [0, Chart.H], [Chart.W, Chart.H]].map(p => Chart.screenToLatLon(p[0], p[1]));
       const la0 = Math.min(...c.map(p => p[0])), la1 = Math.max(...c.map(p => p[0])), lo0 = Math.min(...c.map(p => p[1])), lo1 = Math.max(...c.map(p => p[1]));
-      if (la1 - la0 > 1.4 || lo1 - lo0 > 1.9) return;   // too wide: zoom in
       const bb = [Math.floor((la0 - 0.02) * 20) / 20, Math.floor((lo0 - 0.03) * 20) / 20, Math.ceil((la1 + 0.02) * 20) / 20, Math.ceil((lo1 + 0.03) * 20) / 20].map(v => Math.max(-180, Math.min(180, v))).join(",");
       const now = Date.now();
       if (bb !== mar.wantKey) { mar.wantKey = bb; mar.wantAt = now; setTimeout(() => Chart.refreshMarinas(), 700); return; }   // let the view settle

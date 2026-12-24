@@ -38,6 +38,9 @@ def _item(el):
     tags = el.get("tags") or {}
     lat = el.get("lat", (el.get("center") or {}).get("lat"))
     lon = el.get("lon", (el.get("center") or {}).get("lon"))
+    b = el.get("bounds")                                  # exports made with "out geom" / "out bb" carry bounds, not a centre
+    if (lat is None or lon is None) and b:
+        lat, lon = (b["minlat"] + b["maxlat"]) / 2, (b["minlon"] + b["maxlon"]) / 2
     if lat is None or lon is None:
         return None
     fac = []
@@ -80,8 +83,20 @@ def _dedupe(items):
     return out
 
 
+def from_overpass(data):
+    """Overpass JSON (as exported from overpass-turbo.eu or the API) -> de-duplicated marina items."""
+    return _dedupe([i for i in map(_item, data.get("elements", [])) if i])
+
+
 class Marinas:
-    def __init__(self, ua, data_dir):
+    def __init__(self, ua, data_dir, seed=None):
+        self.seed = []                                   # shipped/imported marinas: always shown, no Overpass round trip
+        try:
+            if seed:
+                with open(seed) as f:
+                    self.seed = json.load(f)
+        except (OSError, ValueError):
+            pass
         self.ua = ua
         self.dir = os.path.join(data_dir, "marinas")
         os.makedirs(self.dir, exist_ok=True)
@@ -146,9 +161,10 @@ class Marinas:
         i0, i1 = int(math.floor(s / CELL)), int(math.floor((n - 1e-9) / CELL))
         j0, j1 = int(math.floor(w / CELL)), int(math.floor((e - 1e-9) / CELL))
         cells = [(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)]
-        if len(cells) > MAX_CELLS:
-            raise ValueError("area too large: zoom in")
-        items, pending = [], False
+        inside = lambda i: s <= i["lat"] <= n and w <= i["lon"] <= e
+        if len(cells) > MAX_CELLS:                     # too wide to fetch: show what is already known (the seed)
+            return {"items": [i for i in self.seed if inside(i)], "pending": False, "partial": True}
+        items, pending = list(self.seed), False
         for c in cells:
             rec = self._load(c)
             stale = rec is None or time.time() - rec[0] > TTL
@@ -161,4 +177,20 @@ class Marinas:
                         threading.Thread(target=self._fetch, args=(c,), daemon=True).start()
             if rec is None and (c in self.busy):
                 pending = True
-        return {"items": [i for i in items if s <= i["lat"] <= n and w <= i["lon"] <= e], "pending": pending}
+        seen, out = set(), []
+        for i in items:                                # seed and fetched cells overlap: one entry per OSM id
+            if i["id"] not in seen and inside(i):
+                seen.add(i["id"])
+                out.append(i)
+        return {"items": out, "pending": pending}
+
+
+if __name__ == "__main__":                              # python3 marinas.py export.json marinas_seed.json
+    import sys
+    if len(sys.argv) != 3:
+        sys.exit("usage: marinas.py <overpass-export.json> <seed-out.json>")
+    with open(sys.argv[1]) as f:
+        items = from_overpass(json.load(f))
+    with open(sys.argv[2], "w") as f:
+        json.dump(items, f, separators=(",", ":"))
+    print("%d marinas/harbours -> %s" % (len(items), sys.argv[2]))
