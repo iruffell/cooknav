@@ -157,7 +157,7 @@
   }
 
   // ---- tide heights (stations) and tidal currents (stations + model grid), served by the core
-  const mar = { items: [], notes: {}, key: "", at: 0, busy: false, wantAt: 0, wantKey: "" };   // marinas from OpenStreetMap + the user's own notes
+  const mar = { items: [], notes: {}, key: "", at: 0, busy: false, wantAt: 0, wantKey: "", retryAt: 0, seq: 0 };   // marinas from OpenStreetMap + the user's own notes
   const marine = { tides: [], cur: { stations: [], model: [] }, tideKey: "", curKey: "", tideAt: 0, curAt: 0, want: "", wantAt: 0, busy: false, credit: "", fail: {}, waves: [], waveKey: "", waveAt: 0, wx: [], wxKey: "", wxAt: 0, xRes: 4, iso: [], isoRes: 1, isoKey: "", isoAt: 0, fh: 0, wTime: "", xTime: "" };
   const TIDE_MINZ = 7, CUR_MINZ = 10, WAVE_MINZ = 9, WX_MINZ = 8, ISO_MINZ = 3;
   const WIND_COL = kn => kn < 7 ? "#8ec5ff" : kn < 17 ? "#34c97a" : kn < 22 ? "#d6d63a" : kn < 28 ? "#ffb020" : kn < 34 ? "#ff5a4d" : "#e0309a";
@@ -421,12 +421,16 @@
       const bb = [Math.floor((la0 - 0.02) * 20) / 20, Math.floor((lo0 - 0.03) * 20) / 20, Math.ceil((la1 + 0.02) * 20) / 20, Math.ceil((lo1 + 0.03) * 20) / 20].map(v => Math.max(-180, Math.min(180, v))).join(",");
       const now = Date.now();
       if (bb !== mar.wantKey) { mar.wantKey = bb; mar.wantAt = now; setTimeout(() => Chart.refreshMarinas(), 700); return; }   // let the view settle
-      if (now - mar.wantAt < 600 || mar.busy || (mar.key === bb && now - mar.at < 600000)) return;
+      if (now - mar.wantAt < 600 || mar.busy || now < mar.retryAt || (mar.key === bb && now - mar.at < 600000)) return;
       mar.busy = true;
+      const seq = ++mar.seq;
       CN.get("/api/marinas?bbox=" + bb).then(d => {
-        mar.items = d.items; mar.key = bb; mar.at = Date.now(); if (d.pending) { mar.at = 0; setTimeout(() => Chart.refreshMarinas(), 5000); }
+        if (seq !== mar.seq || bb !== mar.wantKey) return;   // the view moved on while this was in flight
+        mar.items = d.items; mar.key = bb; mar.at = Date.now();
+        mar.retryAt = d.pending ? Date.now() + 5000 : 0;      // blocks still being fetched by the core: look again in 5 s, not on every update
+        if (d.pending) mar.at = 0;
         Chart.redraw();
-      }).catch(() => { mar.at = Date.now(); mar.key = bb; }).finally(() => { mar.busy = false; });
+      }).catch(() => { mar.retryAt = Date.now() + 15000; }).finally(() => { mar.busy = false; });
     },
     marinaPopup(m, me) {
       const n = mar.notes[m.id] || {}, D = CN.fmt, vhf = n.vhf || m.vhf, link = u => /^https?:\/\//i.test(u) ? u : "https://" + u;
@@ -993,7 +997,7 @@
       // tide stations: height now, rising/falling
       if (opts.marinas && z >= MAR_MINZ) {
         for (const m of Chart.marinaList()) {
-          const q = L(m.lat, m.lon); if (q[0] < -40 || q[1] < -40 || q[0] > Chart.W + 40 || q[1] > Chart.H + 40) continue;
+          const q = L(m.lat, m.lon); if (Math.hypot(q[0] - Chart.W / 2, q[1] - Chart.H / 2) > Math.hypot(Chart.W, Chart.H)) continue;   // far off screen (the frame may be rotated, so test the distance, not the box)
           const n = mar.notes[m.id], vhf = (n && n.vhf) || m.vhf;
           c.save(); c.translate(q[0], q[1]); c.rotate(rot);
           c.beginPath(); c.arc(0, 0, 8, 0, 7); c.fillStyle = "#8a5cff"; c.fill(); c.lineWidth = 2; c.strokeStyle = "#fff"; c.stroke();
