@@ -20,6 +20,11 @@ sensors while the boat is on the hard.
 
 * **Chart**: OpenSeaMap seamarks over OSM, optional **depth shading and contours** (Open Waters Seascape, toggle in Layers; tap the chart for the charted depth at that point) and **spot soundings** (numbers in your depth unit, shoals in red), **tide height** (predicted height, rising/falling and next HW/LW at tide stations; tap for a 24 h curve) and **tidal currents** (arrows by rate; Open Waters stations where they exist, otherwise Open-Meteo model grid; zoom in to see them), **wave height and sea state** (Open-Meteo wave model: height, period, direction, swell vs wind waves, Douglas sea state colouring), **wind barbs** and a **weather** layer (Open-Meteo forecast: wind and gusts, pressure, temperature, cloud, rain, visibility; tap for details), with **isobars** (pressure contours with H/L centres) and a **forecast time slider** (now to +72 h) for waves, wind and weather, north / course / heading up, track, routes, saved waypoints,
   man-overboard, tap-to-select AIS targets with an icon per vessel type (cargo, tanker, passenger, sailing, motor, fishing, tug, high-speed, pilot/SAR/military, other; details panel, target list, CPA line), unit-aware data bar.
+* **Marinas & harbours** (Layers → *Marinas*, zoom 9+): purple **M** markers from OpenStreetMap (`/api/marinas?bbox=`, fetched by the core
+  from Overpass in 0.5° cells and cached on disk for two weeks) with name, VHF channel, phone, website, berths and facilities where mappers have added
+  them. OSM rarely holds approach instructions, so tap a marina → *Add notes* to record your own VHF channel and approach/berthing notes (stored in
+  `data/marina_notes.json`, `/api/marinas/notes`; a green dot marks marinas with notes). *Add marina* on an empty spot of the chart creates your own.
+  Marina data is incomplete and **not for navigation**: check the pilot book and the harbour authority.
 * **Split screen**: the ◫ button in the header shows a second page beside the main one (chart + polar, chart + instruments, …; stacked top/bottom on phones and portrait screens). Each side has its own picker in the header (choosing the other side's page swaps them), and the divider between them drags to resize (double-click for 50/50, arrow keys when focused); `#chart+polar` in the URL opens a pair directly and the choice and split position are remembered.
 * **Instruments**: Overview, Wind (dial + trend), Steer (heading tape, XTE, BTW/DTW/TTG/ETA), Depth
   (trace + shallow alarm), Boat (heel, pitch, rudder, environment).
@@ -93,6 +98,7 @@ Detailed architecture and how to write a module: [navigator/README.md](navigator
   bulk-download from the public servers).
 * Depth layer: Open Waters Seascape bathymetry (global open data, ~450 m, finer in places). Depths
   are approximate, not tide-corrected and omit hazards: **not for navigation**.
+* Marinas and harbours: © OpenStreetMap contributors (ODbL), queried from the Overpass API and cached; notes are your own.
 * AIS: Open Waters AIS and its sources (e.g. AISHub); each source has its own terms, attribution is
   shown in the chart footer. **Not for navigation.**
 

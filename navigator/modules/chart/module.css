@@ -85,3 +85,9 @@
 .ch-wind .cw-t span small { font:700 10px var(--font); letter-spacing:.5px; color:var(--dim); margin-left:4px; }
 .ch-ctl .btn.on { background:var(--acc); color:#001018; border-color:var(--acc); }
 .ch-ctl .btn svg { display:block; margin:auto; }
+.ch-pop .mar-notes { margin:6px 0; }
+.ch-pop .mar-txt { white-space:pre-wrap; color:var(--fg); max-height:180px; overflow:auto; padding:6px 8px; background:color-mix(in srgb, var(--bg) 60%, transparent); border-radius:6px; margin-bottom:6px; font-family:var(--sans, inherit); }
+.ch-pop .mar-notes label { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.ch-pop .mar-vhf { width:70px; }
+.ch-pop .mar-ta { width:100%; box-sizing:border-box; resize:vertical; font:13px/1.4 inherit; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px; }
+.ch-pop a { color:var(--acc); }

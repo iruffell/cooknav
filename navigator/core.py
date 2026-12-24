@@ -16,6 +16,7 @@ HTTP API (JSON):
     GET  /api/waypoints        saved waypoints          GET  /tiles/<layer>/<z>/<x>/<y>.png   cached tile proxy
     POST /api/route            {points:[{lat,lon,name}], active}
     POST /api/route/goto|add|remove|move|active|clear         POST /api/waypoints | /api/waypoints/delete
+    GET  /api/marinas?bbox=s,w,n,e   marinas/harbours (OpenStreetMap)    GET/POST /api/marinas/notes   your own marina notes
     POST /api/mob              POST /api/settings        POST /api/track/clear
 
 Pure standard library.  Python 3.8+.
@@ -37,6 +38,7 @@ import urllib.request
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # shared polar.py in the repo root
 import history
+import marinas as marinalib
 import polar as polarlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
@@ -429,7 +431,7 @@ class Core:
                                  "host": "%s:%d" % (args.nmea_host, args.nmea_port)}}
         self._file = {n: JsonFile(n + ".json", d) for n, d in
                       (("settings", self.DEFAULT_SETTINGS), ("route", {"name": "", "points": [], "active": 0}),
-                       ("waypoints", []), ("track", {"pts": [], "trip_nm": 0.0}))}
+                       ("waypoints", []), ("track", {"pts": [], "trip_nm": 0.0}), ("marina_notes", {}))}
         self.settings = dict(self.DEFAULT_SETTINGS, **self._file["settings"].load())
         self.polar, self._polar_mt = polarlib.load_active()
         r = self._file["route"].load()
@@ -455,6 +457,8 @@ class Core:
         self.last_hist = 0.0
         self.started = time.time()
         self.marine = MarineData(args.ua)
+        self.marinas = marinalib.Marinas(args.ua, self.data_dir)
+        self.marina_notes = self._file["marina_notes"].load()      # marina id -> {name, lat, lon, vhf, text, user}
         self.history = history.History(args) if args.history else None
         self.alarm_seen = set()
 
@@ -862,6 +866,27 @@ class Core:
             self.wpt_rev += 1
             self._file["waypoints"].save(self.waypoints)
 
+    def api_marina_note(self, body):
+        """Save the user's own notes for a marina (OSM id, or a user-made one 'u...').  Empty text and VHF removes it."""
+        mid = str(body.get("id") or "")[:40]
+        if not mid:
+            raise ValueError("id required")
+        text, vhf = str(body.get("text") or "").strip()[:4000], str(body.get("vhf") or "").strip()[:60]
+        with self.lock:
+            if not text and not vhf and not (mid.startswith("u") and body.get("keep")):
+                self.marina_notes.pop(mid, None)
+            else:
+                old = self.marina_notes.get(mid, {})
+                n = {"name": str(body.get("name") or old.get("name") or "Marina")[:80], "text": text, "vhf": vhf, "t": int(time.time())}
+                lat, lon = fnum(body.get("lat", old.get("lat"))), fnum(body.get("lon", old.get("lon")))
+                if lat is not None and lon is not None:
+                    n["lat"], n["lon"] = round(lat, 5), round(lon, 5)
+                if mid.startswith("u"):
+                    n["user"] = True
+                self.marina_notes[mid] = n
+            self._file["marina_notes"].save(self.marina_notes)
+            return self.marina_notes
+
     def api_mob(self, body=None):
         with self.lock:
             pos = self._pos_now()
@@ -1210,6 +1235,13 @@ class Handler(BaseHTTPRequestHandler):
             self._polar(path, q)
         elif path.startswith("/tiles/"):
             self._tile(path[7:])
+        elif path == "/api/marinas/notes":
+            self._send(200, c.marina_notes)
+        elif path == "/api/marinas":
+            try:
+                self._send(200, c.marinas.query(q.get("bbox", "").replace("%2C", ",")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
         elif path in ("/api/tides", "/api/currents", "/api/waves", "/api/weather", "/api/pressure"):
             try:
                 fn = {"/api/tides": c.marine.tides, "/api/currents": c.marine.currents, "/api/waves": c.marine.waves, "/api/weather": c.marine.weather, "/api/pressure": c.marine.pressure}[path]
@@ -1316,7 +1348,7 @@ class Handler(BaseHTTPRequestHandler):
     POST = {"/api/route": "api_route_set", "/api/route/goto": "api_goto", "/api/route/add": "api_route_add",
             "/api/route/remove": "api_route_remove", "/api/route/move": "api_route_move", "/api/waypoints/move": "api_wpt_move", "/api/route/active": "api_route_active",
             "/api/route/clear": "api_route_clear", "/api/waypoints": "api_wpt_add",
-            "/api/waypoints/delete": "api_wpt_delete", "/api/mob": "api_mob", "/api/settings": "api_settings",
+            "/api/waypoints/delete": "api_wpt_delete", "/api/marinas/notes": "api_marina_note", "/api/mob": "api_mob", "/api/settings": "api_settings",
             "/api/track/clear": "api_track_clear", "/api/polar/select": "api_polar_select"}
 
     def do_POST(self):
